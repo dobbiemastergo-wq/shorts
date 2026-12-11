@@ -7,6 +7,8 @@ import * as subs from './core/subs.js';
 import * as player from './ui/player.js';
 import * as viewer from './ui/viewer.js';
 import './ui/panels.js';
+import './ui/sheets.js';
+import './ui/install.js';
 import { setup } from './ui/onboarding.js';
 import { $, esc, ICON, ago, toast, isDesktop } from './ui/dom.js';
 import { app } from './ui/app.js';
@@ -24,6 +26,7 @@ async function steerTo(q) {
   toast('Steering toward ' + q);
   viewer.next();
 }
+app.steerTo = steerTo;
 app.steer = () => {
   if (isDesktop()) { $('steerIn').focus(); return; }
   const top = Object.entries(S.w).filter(([, v]) => v > 0.2).sort((a, b) => b[1] - a[1]).slice(0, 6).map(x => x[0]);
@@ -35,6 +38,7 @@ app.steer = () => {
 };
 $('steerForm').onsubmit = e => { e.preventDefault(); steerTo($('steerIn').value); };
 $('steerForm2').onsubmit = e => { e.preventDefault(); steerTo($('steerIn2').value); };
+$('steerSearch').onclick = () => { const q = $('steerIn2').value; $('steerModal').hidden = true; app.openSearch(q); };
 $('steerX').onclick = () => { clearSteer(); refreshChrome(); toast('Back to your normal feed'); };
 $('tSteer').onclick = () => app.steer();
 $('tMenu').onclick = () => app.open(subs.newCount() ? 'subs' : undefined);

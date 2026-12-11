@@ -46,9 +46,19 @@ export function save(quiet) {
   }
 }
 
+/** Local date as YYYY-MM-DD (sorts correctly as text). */
+export const dayKey = (t = new Date()) => { const d = new Date(t); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); };
 export const today = () => { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
-export function spend(n) { if (S.quota.day !== today()) S.quota = { day: today(), used: 0 }; S.quota.used += n; save(true); }
-export const quotaUsed = () => (S.quota.day === today() ? S.quota.used : 0);
+// YouTube's daily quota resets at midnight Pacific time, not local midnight
+export const quotaDay = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' });
+export function spend(n) { if (S.quota.day !== quotaDay()) S.quota = { day: quotaDay(), used: 0 }; S.quota.used += n; save(true); }
+export const quotaUsed = () => (S.quota.day === quotaDay() ? S.quota.used : 0);
+export const quotaOut = () => S.quota.out === quotaDay();
+/** Hours until the quota resets (midnight Pacific). */
+export function hoursToReset() {
+  const pt = new Date(new Date().toLocaleString('en-US', { timeZone: 'America/Los_Angeles' }));
+  return Math.max(1, Math.ceil(24 - pt.getHours() - pt.getMinutes() / 60));
+}
 
 /** "Adventurousness" setting: 0 = stick to what you like, 1 = explore a lot. */
 export function applyTuning() {
@@ -68,4 +78,8 @@ export function addStats(secs) {
   const st = S.stats;
   if (st.day !== today()) { st.day = today(); st.count = 0; st.secs = 0; }
   st.count++; st.total++; st.secs += secs; st.totalSecs += secs;
+  // seconds watched per day, for the "Your week" chart (last 28 days)
+  const d = st.days || (st.days = {});
+  const k = dayKey(); d[k] = (d[k] || 0) + secs;
+  const keys = Object.keys(d).sort(); while (keys.length > 28) delete d[keys.shift()];
 }

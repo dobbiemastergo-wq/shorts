@@ -1,9 +1,9 @@
 // The Shorts viewer: showing a Short, learning when you leave it, gestures, keyboard and actions.
 import { S, save, isLiked, addLike, removeLike } from '../core/store.js';
 import Algo from '../engine/algo.js';
-import { feed, at, learn, peek, hist, whyText, moreFrom, queueNext, refill } from '../core/feed.js';
+import { feed, at, learn, peek, hist, whyText, queueNext, refill, stuckReason, dropChannel } from '../core/feed.js';
 import * as player from './player.js';
-import { $, ICON, toast, thumb, ytUrl, compact, ago } from './dom.js';
+import { $, ICON, toast, thumb, ytUrl, compact, ago, esc } from './dom.js';
 import * as subs from '../core/subs.js';
 import { app } from './app.js';
 
@@ -38,7 +38,8 @@ async function go(dir, fromPx = 0) {
   await show(i, true);
 }
 
-const panelOpen = () => ['drawer', 'steerModal', 'keysModal', 'breakModal', 'onb'].some(id => !$(id).hidden) || (!$('cdrawer').hidden && !matchMedia('(min-width: 900px)').matches);
+const panelOpen = () => ['drawer', 'steerModal', 'keysModal', 'breakModal', 'moreModal', 'onb'].some(id => !$(id).hidden)
+  || ((!$('cdrawer').hidden || !$('chdrawer').hidden) && !matchMedia('(min-width: 900px)').matches);
 
 function status(t) { const el = $('status'); el.textContent = t || ''; el.hidden = !t; }
 function setPaused(p) { app.paused = p; $('paused').hidden = !p; p ? player.pause() : player.resume(); }
@@ -46,6 +47,7 @@ function setPaused(p) { app.paused = p; $('paused').hidden = !p; p ? player.paus
 function leave() {
   if (!cur) return;
   player.stopTracking();
+  if (cur.failed) return;                           // it never played: nothing to learn
   const { played, loops } = player.watched();
   const d = player.duration() || cur.dur || 30;
   learn(cur, { played, dur: d, loops, liked: !!cur.liked, nope: !!cur.nope, dwell: (Date.now() - shownAt) / 1000, repeat: !!cur.rated });
@@ -59,7 +61,7 @@ export async function show(i, slid) {
     leave();
     let v = hist[i];
     if (!v) { status('Finding Shorts for you…'); v = await at(i); }
-    if (!v) { setDy(0, 220); status(S.key ? 'Nothing came back. Check your connection or API key, then swipe to try again.' : 'Add your API key in Settings to start.'); return; }
+    if (!v) { setDy(0, 220); status(stuckReason()); return; }
     status('');
     feed.idx = i; cur = v; shownAt = Date.now();
     setPaused(false);
@@ -96,21 +98,38 @@ function render() {
   const sub = subs.isSub(v.cid);
   $('bSub').hidden = !v.cid; $('bSub').classList.toggle('on', sub); $('bSub').textContent = sub ? 'Subscribed' : 'Subscribe';
   $('comN').textContent = v.comments != null ? compact(v.comments) : 'Comments';
-  $('title').textContent = v.title || '';
+  $('title').innerHTML = tagify(v.title || '');
   $('title').classList.remove('open');
+  $('desc').innerHTML = v.desc ? tagify(v.desc) : ''; $('desc').hidden = true;
   $('why').textContent = S.set.why ? whyText(v) : '';
   $('why').hidden = !S.set.why;
   v.liked = v.liked || isLiked(v.id);
   $('bLike').classList.toggle('on', !!v.liked); $('bLike').setAttribute('aria-pressed', !!v.liked);
   $('likeN').textContent = v.likes != null ? compact(v.likes + (v.liked ? 1 : 0)) : 'Like';
-  $('bYT').href = ytUrl(v.id);
   $('pfill').style.transform = 'scaleX(0)';
   renderSound();
 }
+// Browsers only allow sound after you've touched the page once: until then, say so instead of pretending it's on
+let unlocked = false;
+const unlock = () => { if (unlocked) return; unlocked = true; $('soundHint').hidden = true; player.enableSound(); };
+window.addEventListener('pointerdown', unlock, { capture: true });
+window.addEventListener('keydown', unlock, { capture: true });
+$('soundHint').onclick = () => { unlock(); if (!S.sound) toggleSound(); };
 function renderSound() {
+  $('soundHint').hidden = unlocked || !S.sound;
   $('bSound').querySelector('span').innerHTML = S.sound ? ICON.soundOn : ICON.soundOff;
   $('soundTxt').textContent = S.sound ? 'Sound on' : 'Muted';
 }
+
+// hashtags become buttons that steer your feed
+const tagify = s => esc(s).replace(/(^|\s)#([\p{L}\p{N}_]{2,40})/gu, '$1<button class="tag" data-tag="$2">#$2</button>');
+function toggleDesc(force) {
+  const open = force ?? !$('title').classList.contains('open');
+  $('title').classList.toggle('open', open);
+  $('desc').hidden = !open || !$('desc').innerHTML;
+}
+app.showDesc = () => toggleDesc(true);
+app.rerender = () => cur && render();
 
 export const next = () => go(1);
 export const prev = () => go(-1);
@@ -125,17 +144,28 @@ export function like(force) {
   if (on) popHeart();
   render();
 }
+/** Not interested in this one Short: learned as a strong "no" for its topics and channel, nothing blocked. */
 export function nope() {
   if (!cur) return;
-  const v = cur, cid = v.cid;
-  const snap = { e: S.m.e['c:' + cid], s: S.m.s['c:' + cid], ch: S.ch[cid] };
-  v.nope = true; S.blocked[cid] = 1; Algo.block(S, cid); save();
-  toast('Got it. No more from ' + (v.ch || 'this channel'), { label: 'Undo', run: () => {
+  const v = cur;
+  v.nope = true;
+  toast('Got it, fewer Shorts like this', { label: 'Hide channel', run: () => blockChannel(v) });
+  next();
+}
+/** Never recommend this channel again (undo available). */
+export function blockChannel(v = cur) {
+  if (!v || !v.cid) return;
+  const cid = v.cid, snap = { e: S.m.e['c:' + cid], s: S.m.s['c:' + cid], ch: S.ch[cid] };
+  S.blocked[cid] = 1; Algo.block(S, cid); save(); dropChannel(cid);
+  if (subs.isSub(cid)) subs.unsubscribe(cid);
+  toast('You won’t see ' + (v.ch || 'this channel') + ' again', { label: 'Undo', run: () => {
     delete S.blocked[cid]; S.m.e['c:' + cid] = snap.e ?? 0; S.m.s['c:' + cid] = snap.s ?? 0; S.ch[cid] = snap.ch ?? 0; save();
     toast('Undone');
   } });
-  next();
+  if (v === cur) { v.nope = true; next(); }
 }
+app.notInterested = () => nope();
+app.blockChannel = () => blockChannel();
 export async function share() {
   if (!cur) return;
   const url = ytUrl(cur.id);
@@ -159,19 +189,28 @@ export function toggleSub() {
 }
 export const current = () => cur;
 export function toggleSound() { S.sound = !S.sound; save(); player.sound(); renderSound(); }
+app.toggleSound = toggleSound;
 export function playItem(item, fromSubs) { const i = queueNext(item, fromSubs); show(i); }
 /** Play a list next, in order (e.g. all new Shorts from your subscriptions). */
-export function playList(list) { if (!list.length) return; for (const x of [...list].reverse()) queueNext(x, true); show(feed.idx + 1); }
+export function playList(list, src = 'sub') { if (!list.length) return; for (const x of [...list].reverse()) queueNext(x, src); show(feed.idx + 1); }
 app.playItem = playItem; app.playList = playList;
 export function togglePause() { if (cur) setPaused(!app.paused); }
 export function pauseForPanel(p) { if (!cur) return; if (p) { if (!app.paused) { setPaused(true); $('paused').hidden = true; app.pausedByPanel = true; } } else if (app.pausedByPanel) { app.pausedByPanel = false; setPaused(false); } }
+
+/* ----- pause while the tab is hidden or the phone is locked (and don't count that time as watching) ----- */
+let hidPaused = false;
+document.addEventListener('visibilitychange', () => {
+  if (!cur) return;
+  if (document.hidden) { if (!app.paused) { hidPaused = true; setPaused(true); $('paused').hidden = true; } }
+  else if (hidPaused) { hidPaused = false; setPaused(false); }
+});
 
 /* ----- player events ----- */
 export function onPlaying() { fails = 0; $('cover').classList.add('off'); }
 export function onEnded() { next(); }
 export function onError(code) {
   fails++;
-  if (cur) cur.rated = true;
+  if (cur) cur.failed = true;
   if (fails >= 4) {
     status(location.protocol === 'file:'
       ? 'YouTube blocks videos in a page opened as a file. Open the hosted site instead.'
@@ -188,14 +227,14 @@ let g = null, lastTap = 0, tapT = 0;
 touch.addEventListener('pointerdown', e => {
   if (e.button > 0) return;
   touch.setPointerCapture(e.pointerId);
-  g = { x: e.clientX, y: e.clientY, t: Date.now(), moved: false, hold: false };
+  g = { x: e.clientX, y: e.clientY, t: Date.now(), moved: false, hold: false, axis: '' };
   g.timer = setTimeout(() => { if (g && !g.moved) { g.hold = true; player.setRate(2); $('speed').hidden = false; } }, 420);
 });
 touch.addEventListener('pointermove', e => {
   if (!g) return;
-  const dy = e.clientY - g.y;
-  if (Math.abs(dy) > 10 || Math.abs(e.clientX - g.x) > 10) { g.moved = true; clearTimeout(g.timer); }
-  if (g.moved && !g.hold && !moving) {
+  const dy = e.clientY - g.y, dx = e.clientX - g.x;
+  if (Math.abs(dy) > 10 || Math.abs(dx) > 10) { g.moved = true; clearTimeout(g.timer); if (!g.axis) g.axis = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y'; }
+  if (g.moved && !g.hold && !moving && g.axis === 'y') {
     if (!g.peeked) { fillPeeks(); g.peeked = true; }
     const edge = dy > 0 && feed.idx <= 0;            // nothing above the first Short: resist
     setDy(edge ? dy * 0.25 : dy, 0);
@@ -204,11 +243,12 @@ touch.addEventListener('pointermove', e => {
 const endGesture = e => {
   if (!g) return;
   clearTimeout(g.timer);
-  const dy = e.clientY - g.y, dt = Date.now() - g.t, held = g.hold, moved = g.moved;
+  const dy = e.clientY - g.y, dx = e.clientX - g.x, dt = Date.now() - g.t, held = g.hold, moved = g.moved, axis = g.axis;
   const flick = dt < 300 && Math.abs(dy) > 30, far = Math.abs(dy) > stage.clientHeight * 0.2;
   g = null;
   player.sound();                                   // unlock sound inside a user gesture
-  if (held) { player.setRate(1); $('speed').hidden = true; return; }
+  if (held) { player.setRate(player.baseRate()); $('speed').hidden = true; return; }
+  if (moved && axis === 'x') { if (dx < -70 && cur) app.openChannel(cur); return; }   // swipe left: the channel
   if (moved && (far || flick) && !(dy > 0 && feed.idx <= 0)) { go(dy < 0 ? 1 : -1, dy); return; }
   if (moved) { setDy(0, 220); return; }
   if (e.type === 'pointercancel') return;
@@ -232,7 +272,9 @@ let seeking = false;
 const seekTo = e => { const r = prog.getBoundingClientRect(), d = player.duration(); if (d) player.seek(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d); };
 prog.addEventListener('pointerdown', e => { e.stopPropagation(); seeking = true; prog.setPointerCapture(e.pointerId); prog.classList.add('drag'); seekTo(e); });
 prog.addEventListener('pointermove', e => { if (seeking) seekTo(e); });
-prog.addEventListener('pointerup', () => { seeking = false; prog.classList.remove('drag'); });
+const endSeek = () => { seeking = false; prog.classList.remove('drag'); };
+prog.addEventListener('pointerup', endSeek);
+prog.addEventListener('pointercancel', endSeek);
 
 /* ----- buttons ----- */
 $('bLike').onclick = () => like();
@@ -243,14 +285,13 @@ $('bCom').onclick = () => cur && app.comments(cur);
 $('bSound').onclick = toggleSound;
 $('bPrev').onclick = prev;
 $('bNext').onclick = next;
-$('title').onclick = () => $('title').classList.toggle('open');
-$('chan').onclick = async () => {
-  if (!cur) return;
-  toast('Finding more from ' + cur.ch + '…');
-  const n = await moreFrom(cur);
-  toast(n ? `${n} more from ${cur.ch} coming up` : 'No other Shorts from ' + cur.ch);
-  if (n && hist[feed.idx + 1] == null) { const p = peek(); if (p) player.cue(p.id); }
-};
+$('bMore').onclick = () => cur && app.openMore(cur);
+infoEl.addEventListener('click', e => {
+  const tag = e.target.closest('.tag');
+  if (tag) { e.stopPropagation(); app.steerTo(tag.dataset.tag); return; }
+  if (e.target.closest('#title')) toggleDesc();
+});
+$('chan').onclick = () => cur && app.openChannel(cur);
 
 /* ----- keyboard ----- */
 let shiftHeld = false;
@@ -268,10 +309,14 @@ window.addEventListener('keydown', e => {
   else if (k === 'n') nope();
   else if (k === 'c') app.comments(cur);
   else if (k === 'f') toggleSub();
+  else if (k === 'o') app.openChannel(cur);
+  else if (k === '.') app.openMore(cur);
+  else if (k === '-' || k === '=' || k === '+') { const v = Math.max(0, Math.min(100, (S.vol ?? 100) + (k === '-' ? -10 : 10))); player.setVolume(v); if (v > 0 && !S.sound) toggleSound(); toast('Volume ' + v + '%'); save(true); }
+  else if (/^[0-9]$/.test(k)) { const d = player.duration(); if (d) player.seek(d * +k / 10); }
   else if (k === 'm') toggleSound();
   else if (k === 's') share();
   else if (k === '/') { e.preventDefault(); app.steer(); }
   else if (k === '?') $('keysModal').hidden = false;
   else if (k === 'shift' && !shiftHeld) { shiftHeld = true; player.setRate(2); $('speed').hidden = false; }
 });
-window.addEventListener('keyup', e => { if (e.key === 'Shift' && shiftHeld) { shiftHeld = false; player.setRate(1); $('speed').hidden = true; } });
+window.addEventListener('keyup', e => { if (e.key === 'Shift' && shiftHeld) { shiftHeld = false; player.setRate(player.baseRate()); $('speed').hidden = true; } });

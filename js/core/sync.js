@@ -77,7 +77,12 @@ function mergeIn(R) {
   S.subSeen = Math.max(S.subSeen || 0, R.subSeen || 0);
   S.noSH = { ...(R.noSH || {}), ...S.noSH }; S.chf = { ...(R.chf || {}), ...S.chf };
   S.likes = byId(S.likes, R.likes, 1000); S.watched = byId(S.watched, R.watched, 300);
-  if (R.stats && (!S.stats || (R.stats.total || 0) > (S.stats.total || 0))) S.stats = R.stats;
+  if (R.stats) {
+    const days = { ...(R.stats.days || {}) };
+    for (const [k, v] of Object.entries(S.stats.days || {})) days[k] = Math.max(days[k] || 0, v);
+    if ((R.stats.total || 0) > (S.stats.total || 0)) S.stats = R.stats;
+    S.stats.days = days;
+  }
   if (!S.key && R.key) S.key = R.key;
   if (!localNewer && R.sound != null) S.sound = R.sound;
   S.v2 = S.v2 || R.v2; S.histImported = Math.max(S.histImported || 0, R.histImported || 0);

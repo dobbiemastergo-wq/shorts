@@ -1,6 +1,6 @@
 // YouTube Data API v3: lookups and the candidate sources the engine can ask for.
 import Algo from '../engine/algo.js';
-import { S, spend } from './store.js';
+import { S, spend, quotaOut, quotaDay, save } from './store.js';
 
 const API = 'https://www.googleapis.com/youtube/v3/';
 export const region = ((navigator.language || 'en-US').split('-')[1] || 'US').toUpperCase();
@@ -9,10 +9,16 @@ export async function api(path, params, cost) {
   const u = new URL(API + path);
   for (const k in params) u.searchParams.set(k, params[k]);
   u.searchParams.set('key', S.key);
+  if (quotaOut()) throw new Error('quotaExceeded');          // don't waste requests until it resets
+  if (!navigator.onLine) throw new Error('offline');
   spend(cost);
-  const r = await fetch(u);
-  const j = await r.json();
-  if (j.error) throw new Error((j.error.errors && j.error.errors[0] && j.error.errors[0].reason) || j.error.message);
+  let j;
+  try { j = await (await fetch(u)).json(); } catch (e) { throw new Error(navigator.onLine ? 'network' : 'offline'); }
+  if (j.error) {
+    const reason = (j.error.errors && j.error.errors[0] && j.error.errors[0].reason) || j.error.message;
+    if (/quotaExceeded|dailyLimitExceeded/i.test(reason)) { S.quota.out = quotaDay(); save(true); }
+    throw new Error(reason);
+  }
   return j;
 }
 
@@ -21,24 +27,53 @@ export const dur = s => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(s
 /** Full details for up to 50 ids, keeping only embeddable Shorts (3 minutes or less). */
 export async function details(ids, src) {
   if (!ids.length) return [];
-  const j = await api('videos', { part: 'snippet,contentDetails,statistics,status', id: ids.join(','), maxResults: 50 }, 1);
-  return j.items.filter(x => x.status.embeddable && dur(x.contentDetails.duration) <= 180 && dur(x.contentDetails.duration) > 0).map(x => {
+  // part=player with maxHeight returns the embed size, i.e. the video's shape: Shorts are vertical (or square)
+  const j = await api('videos', { part: 'snippet,contentDetails,statistics,status,player', id: ids.join(','), maxResults: 50, maxHeight: 1000 }, 1);
+  const shape = x => (x.player && x.player.embedWidth && x.player.embedHeight) ? x.player.embedWidth / x.player.embedHeight : 0;
+  return j.items.filter(x => x.status.embeddable && dur(x.contentDetails.duration) <= 180 && dur(x.contentDetails.duration) > 0 && shape(x) <= 1.1).map(x => {
     const st = x.statistics || {};
     const v = { id: x.id, title: x.snippet.title, ch: x.snippet.channelTitle, cid: x.snippet.channelId, cat: x.snippet.categoryId,
       tags: x.snippet.tags || [], views: +(st.viewCount || 0), likes: st.likeCount != null ? +st.likeCount : null, comments: st.commentCount != null ? +st.commentCount : null,
-      pub: Date.parse(x.snippet.publishedAt) || 0, dur: dur(x.contentDetails.duration), src };
+      pub: Date.parse(x.snippet.publishedAt) || 0, dur: dur(x.contentDetails.duration), src,
+      desc: (x.snippet.description || '').slice(0, 600) };
     v.t = Algo.terms(v);
     return v;
   });
 }
 
-/** Top comments for a video (1 unit). Returns null when comments are turned off. */
-export async function comments(id) {
+/** Comments for a video (1 unit a page). order: 'relevance' (top) or 'time' (newest).
+    Returns { items, next } or null when comments are turned off. */
+export async function comments(id, order = 'relevance', pageToken = '') {
   try {
-    const j = await api('commentThreads', { part: 'snippet', videoId: id, order: 'relevance', maxResults: 30, textFormat: 'plainText' }, 1);
-    return j.items.map(x => { const c = x.snippet.topLevelComment.snippet;
-      return { a: c.authorDisplayName, img: c.authorProfileImageUrl, t: c.textDisplay, l: c.likeCount || 0, at: Date.parse(c.publishedAt) || 0, r: x.snippet.totalReplyCount || 0 }; });
+    const q = { part: 'snippet', videoId: id, order, maxResults: 30, textFormat: 'plainText' };
+    if (pageToken) q.pageToken = pageToken;
+    const j = await api('commentThreads', q, 1);
+    return { next: j.nextPageToken || '', items: j.items.map(x => { const c = x.snippet.topLevelComment.snippet;
+      return { a: c.authorDisplayName, img: c.authorProfileImageUrl, t: c.textDisplay, l: c.likeCount || 0, at: Date.parse(c.publishedAt) || 0, r: x.snippet.totalReplyCount || 0 }; }) };
   } catch (e) { if (/disabled|forbidden/i.test(e.message)) return null; throw e; }
+}
+
+/** A channel's name, picture and numbers (1 unit). */
+export async function channelInfo(cid) {
+  const j = await api('channels', { part: 'snippet,statistics', id: cid }, 1);
+  const c = j.items && j.items[0]; if (!c) return null;
+  const st = c.statistics || {};
+  return { cid, name: c.snippet.title, handle: c.snippet.customUrl || '', img: ((c.snippet.thumbnails || {}).medium || (c.snippet.thumbnails || {}).default || {}).url || '',
+    desc: (c.snippet.description || '').slice(0, 300), subs: st.hiddenSubscriberCount ? null : +(st.subscriberCount || 0), videos: +(st.videoCount || 0) };
+}
+/** A channel's latest Shorts (2 units). */
+export async function channelShorts(cid) {
+  const r = await fetchPlan({ type: 'ch', cid });
+  return details(r.ids.slice(0, 40), 'channel:' + cid);
+}
+/** Search Shorts (100 units a page). Returns { items, next }. */
+export async function searchShorts(q, pageToken = '') {
+  const p = { part: 'id', type: 'video', videoDuration: 'short', videoEmbeddable: 'true', maxResults: 30, q: q + ' #shorts', safeSearch: S.set.safe || 'moderate' };
+  const l = lang(); if (l) p.relevanceLanguage = l;
+  if (pageToken) p.pageToken = pageToken;
+  const j = await api('search', p, 100);
+  const items = await details(j.items.map(x => x.id.videoId).filter(Boolean), 'search:' + q);
+  return { items: items.filter(v => !S.blocked[v.cid]), next: j.nextPageToken || '' };
 }
 
 export async function checkKey(key) {

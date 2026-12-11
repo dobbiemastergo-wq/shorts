@@ -1,14 +1,15 @@
 // Panels: Liked, History, Your taste, Settings. A bottom sheet on phones, a side drawer on computers.
-import { S, save, quotaUsed, removeLike, replaceState, applyTuning, today } from '../core/store.js';
+import { S, save, quotaUsed, removeLike, replaceState, applyTuning, today, dayKey } from '../core/store.js';
 import Algo from '../engine/algo.js';
 import { resetQueue } from '../core/feed.js';
 import { importHistory } from '../core/takeout.js';
 import * as subs from '../core/subs.js';
-import { comments as fetchComments } from '../core/youtube.js';
+import { comments as fetchComments, searchShorts } from '../core/youtube.js';
 import * as sync from '../core/sync.js';
 import { $, esc, thumb, ago, mins, compact, toast, ICON } from './dom.js';
 import { app } from './app.js';
 import { pauseForPanel } from './viewer.js';
+import { installState, install } from './install.js';
 
 let tab = 'subs', likedShown = 60;
 const drawer = $('drawer'), body = $('pbody');
@@ -22,7 +23,8 @@ export function open(t) {
   document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('on', b.dataset.nav === tab));
 }
 export function close() {
-  for (const id of ['steerModal', 'keysModal']) $(id).hidden = true;
+  for (const id of ['steerModal', 'keysModal', 'moreModal']) $(id).hidden = true;
+  app.closeChannel && app.closeChannel();
   if (drawer.hidden) return;
   drawer.classList.remove('show');
   setTimeout(() => { drawer.hidden = true; }, 220);
@@ -45,7 +47,9 @@ document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b
 
 function render() {
   document.querySelectorAll('[data-tab]').forEach(b => { b.classList.toggle('on', b.dataset.tab === tab); b.setAttribute('aria-selected', b.dataset.tab === tab); });
-  ({ subs: following, liked, history, taste, settings })[tab]();
+  ({ search, subs: following, liked, history, taste, settings })[tab]();
+  // keep the chosen tab visible when the tab row scrolls sideways
+  const on = document.querySelector('.tabs .on'); if (on) requestAnimationFrame(() => on.scrollIntoView({ block: 'nearest', inline: 'nearest' }));
 }
 
 /* ----- Liked ----- */
@@ -58,6 +62,43 @@ function playFrom(list, fromSubs) {
     const it = list.find(x => x.id === (b.dataset.id || b.dataset.play)); if (!it) return;
     close(); app.playItem(it, fromSubs);
   });
+}
+
+/* ----- Search ----- */
+let sq = '', sres = null, snext = '', sbusy = false;
+export function openSearch(q) { open('search'); if (q) runSearch(q); else setTimeout(() => $('sIn') && $('sIn').focus(), 260); }
+app.openSearch = openSearch;
+async function runSearch(q) {
+  q = q.trim(); if (!q || sbusy) return;
+  sq = q; sres = null; snext = ''; sbusy = true; search();
+  try { const r = await searchShorts(q); sres = r.items; snext = r.next; }
+  catch (e) { sres = []; toast(/quota/i.test(e.message) ? 'Today’s YouTube quota is used up' : 'Search failed: ' + e.message); }
+  // searching for something is a signal you're into it
+  for (const t of Algo.terms({ title: q, tags: [] })) S.w[t] = Math.min(6, (S.w[t] || 0) + 0.5);
+  save(); sbusy = false; search();
+}
+function search() {
+  if (tab !== 'search') return;
+  const recent = (S.searches || []).slice(0, 8);
+  body.innerHTML = `
+    <form class="inline" id="sForm"><input id="sIn" type="search" placeholder="Search Shorts" value="${esc(sq)}" enterkeyhint="search" aria-label="Search Shorts"><button class="btn primary">Search</button></form>
+    ${!sq && recent.length ? `<h3>Recent searches</h3><div class="chips">${recent.map(r => `<button class="chip" data-q="${esc(r)}">${esc(r)}</button>`).join('')}</div>` : ''}
+    ${!sq ? '<p class="phint" style="margin-top:14px">Each search uses about 1% of your daily YouTube quota. To just lean your feed toward a topic, use Steer instead.</p>' : ''}
+    ${sq && sbusy ? '<p class="phint" style="margin-top:14px">Searching…</p>' : ''}
+    ${sq && sres ? (sres.length ? `<div class="subhead" style="margin-top:14px"><span class="phint">${sres.length} Shorts for “${esc(sq)}”</span>
+        <button class="btn" id="sSteer">${ICON.steer}Steer feed</button></div>${tiles(sres)}
+        ${snext ? '<button class="btn wide" id="sMore" style="margin-top:12px">More results</button>' : ''}` : empty('search', 'No Shorts found', 'Try different words.')) : ''}`;
+  $('sForm').onsubmit = e => { e.preventDefault(); const q = $('sIn').value.trim(); if (!q) return;
+    S.searches = [q, ...(S.searches || []).filter(x => x.toLowerCase() !== q.toLowerCase())].slice(0, 12); runSearch(q); };
+  body.querySelectorAll('[data-q]').forEach(b => b.onclick = () => runSearch(b.dataset.q));
+  if (sres) body.querySelectorAll('.tile').forEach(b => b.onclick = () => { const i = sres.findIndex(x => x.id === b.dataset.id); close(); app.playList(sres.slice(i), 'search'); });
+  if ($('sSteer')) $('sSteer').onclick = () => { close(); app.steerTo(sq); };
+  if ($('sMore')) $('sMore').onclick = async () => {
+    const btn = $('sMore'); btn.disabled = true; btn.textContent = 'Loading…';
+    try { const r = await searchShorts(sq, snext); const have = new Set(sres.map(x => x.id)); sres.push(...r.items.filter(x => !have.has(x.id))); snext = r.next; }
+    catch (e) { toast('Couldn’t load more: ' + e.message); }
+    search();
+  };
 }
 
 /* ----- Subscriptions ----- */
@@ -101,26 +142,40 @@ function bindImport() {
 }
 
 /* ----- Comments (video keeps playing) ----- */
-const cdrawer = $('cdrawer'), cache = new Map();
-let commentsFor = null;
+const cdrawer = $('cdrawer'), cache = new Map();   // key: id + order -> { items, next } | null
+let commentsFor = null, cOrder = 'relevance';
+const cRow = c => `<li><img alt="" loading="lazy" referrerpolicy="no-referrer" src="${esc(c.img)}" onerror="this.style.visibility='hidden'">
+  <div><small><b>${esc(c.a)}</b> · ${ago(c.at)}</small><p>${esc(c.t)}</p>
+  <small class="cl">${ICON.heart}${c.l ? compact(c.l) : ''}${c.r ? ` · ${c.r} repl${c.r === 1 ? 'y' : 'ies'}` : ''}</small></div></li>`;
 export async function openComments(v) {
   if (!v) return;
+  app.closeChannel && app.closeChannel();
   commentsFor = v.id;
   cdrawer.hidden = false; requestAnimationFrame(() => cdrawer.classList.add('show')); document.body.classList.add('cmt');
   $('cTitle').textContent = v.comments != null ? `${compact(v.comments)} comments` : 'Comments';
-  const cb = $('cbody');
-  if (!cache.has(v.id)) {
-    cb.innerHTML = '<p class="phint">Loading comments…</p>';
-    try { cache.set(v.id, await fetchComments(v.id)); } catch (e) { cb.innerHTML = `<p class="phint">Couldn’t load comments: ${esc(e.message)}</p>`; return; }
+  const cb = $('cbody'), key = v.id + cOrder;
+  const sortBar = `<div class="seg small" id="cSort"><button data-o="relevance" class="${cOrder === 'relevance' ? 'on' : ''}">Top</button><button data-o="time" class="${cOrder === 'time' ? 'on' : ''}">Newest</button></div>`;
+  if (!cache.has(key)) {
+    cb.innerHTML = sortBar + '<p class="phint">Loading comments…</p>';
+    try { cache.set(key, await fetchComments(v.id, cOrder)); } catch (e) { cb.innerHTML = `<p class="phint">Couldn’t load comments: ${esc(e.message)}</p>`; return; }
   }
   if (commentsFor !== v.id) return;
-  const list = cache.get(v.id);
-  cb.innerHTML = list === null ? empty('comment', 'Comments are off', 'The creator turned off comments for this Short.')
-    : !list.length ? empty('comment', 'No comments yet', 'Be the first on YouTube.')
-    : `<ul class="comments">${list.map(c => `<li><img alt="" loading="lazy" referrerpolicy="no-referrer" src="${esc(c.img)}" onerror="this.style.visibility='hidden'">
-        <div><small><b>${esc(c.a)}</b> · ${ago(c.at)}</small><p>${esc(c.t)}</p>
-        <small class="cl">${ICON.heart}${c.l ? compact(c.l) : ''}${c.r ? ` · ${c.r} repl${c.r === 1 ? 'y' : 'ies'}` : ''}</small></div></li>`).join('')}</ul>
-      <a class="btn wide" href="https://www.youtube.com/shorts/${esc(v.id)}" target="_blank" rel="noopener">Reply or see all on YouTube</a>`;
+  const page = cache.get(key);
+  cb.innerHTML = page === null ? empty('comment', 'Comments are off', 'The creator turned off comments for this Short.')
+    : !page.items.length ? sortBar + empty('comment', 'No comments yet', 'Be the first on YouTube.')
+    : `${sortBar}<ul class="comments" id="cList">${page.items.map(cRow).join('')}</ul>
+      ${page.next ? '<button class="btn wide" id="cMore">Load more comments</button>' : ''}
+      <a class="btn wide" href="https://www.youtube.com/shorts/${esc(v.id)}" target="_blank" rel="noopener">Reply on YouTube</a>`;
+  cb.querySelectorAll('#cSort [data-o]').forEach(b => b.onclick = () => { if (cOrder !== b.dataset.o) { cOrder = b.dataset.o; openComments(v); } });
+  if ($('cMore')) $('cMore').onclick = async () => {
+    const btn = $('cMore'); btn.disabled = true; btn.textContent = 'Loading…';
+    try {
+      const more = await fetchComments(v.id, cOrder, page.next);
+      page.items.push(...more.items); page.next = more.next;
+      $('cList').insertAdjacentHTML('beforeend', more.items.map(cRow).join(''));
+      if (page.next) { btn.disabled = false; btn.textContent = 'Load more comments'; } else btn.remove();
+    } catch (e) { btn.textContent = 'Couldn’t load more'; }
+  };
 }
 export function closeComments() {
   if (cdrawer.hidden) return;
@@ -154,6 +209,51 @@ function history() {
   };
 }
 
+/* ----- Your week: minutes watched per day, one column per day ----- */
+function weekChart() {
+  const days = S.stats.days || {}, out = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(); d.setHours(12, 0, 0, 0); d.setDate(d.getDate() - i);
+    out.push({ d, secs: days[dayKey(d)] || 0, today: i === 0 });
+  }
+  const total = out.reduce((a, x) => a + x.secs, 0);
+  if (!total) return '';
+  const peak = Math.max(...out.map(x => x.secs));
+  const top = Math.max(60, Math.ceil(peak / 60 / 5) * 5 * 60); // round the scale up to 5 minutes
+  const fmt = s => s < 60 ? (s ? '<1 min' : '0 min') : mins(s);
+  const peakI = out.findIndex(x => x.secs === peak);
+  return `<h3>Your week</h3>
+  <div class="week">
+    <div class="wk-hero"><b>${mins(total)}</b><span>in the last 7 days · ${mins(total / 7)} a day on average</span></div>
+    <div class="wk-plot" role="list" aria-label="Minutes watched per day">
+      <span class="wk-grid" style="--p:.5"></span><span class="wk-tick" style="--p:.5">${Math.round(top / 120)}m</span>
+      <span class="wk-tick" style="--p:1">${Math.round(top / 60)}m</span>
+      ${out.map((x, i) => {
+        const lab = x.d.toLocaleDateString(undefined, { weekday: 'short' }), full = x.d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'short' });
+        const h = x.secs ? Math.max(2, 100 * x.secs / top) : 0;
+        return `<button class="wk-col${x.today ? ' today' : ''}" role="listitem" data-tip="${esc(full)} · ${fmt(x.secs)}" aria-label="${esc(full)}: ${fmt(x.secs)}">
+          <span class="wk-bar" style="height:${h}%">${i === peakI ? `<em>${fmt(x.secs)}</em>` : ''}</span><small>${esc(x.today ? 'Today' : lab)}</small></button>`;
+      }).join('')}
+      <div class="wk-tip" hidden></div>
+    </div>
+  </div>`;
+}
+function wireWeek() {
+  const plot = body.querySelector('.wk-plot'); if (!plot) return;
+  const tip = plot.querySelector('.wk-tip');
+  const show = b => {
+    tip.textContent = b.dataset.tip; tip.hidden = false; plot.classList.add('tipping');
+    const bar = b.querySelector('.wk-bar'), pr = plot.getBoundingClientRect(), r = b.getBoundingClientRect();
+    tip.style.left = Math.min(pr.width - tip.offsetWidth / 2 - 2, Math.max(tip.offsetWidth / 2 + 2, r.left - pr.left + r.width / 2)) + 'px';
+    tip.style.bottom = `calc(${bar.style.height || '0%'} + 30px)`;
+  };
+  plot.querySelectorAll('.wk-col').forEach(b => {
+    b.onpointerenter = () => show(b); b.onfocus = () => show(b); b.onclick = () => show(b);
+  });
+  const hide = () => { tip.hidden = true; plot.classList.remove('tipping'); };
+  plot.onpointerleave = hide; plot.addEventListener('focusout', hide);
+}
+
 /* ----- Your taste ----- */
 function taste() {
   const st = S.stats, isToday = st.day === today();
@@ -170,6 +270,7 @@ function taste() {
     <div><b>${compact(st.total)}</b><span>Shorts all time</span></div>
     <div><b>${compact(S.likes.length)}</b><span>liked</span></div>
   </div>
+  ${weekChart()}
   <h3>What you’re into</h3>
   ${topics.length ? `<p class="phint">Learned from how you watch. Tap ✕ to stop seeing a topic.</p>
   <ul class="bars">${topics.map(([k, v]) => `<li><span class="lbl">${esc(k)}</span><span class="track"><i style="width:${Math.max(6, 100 * v / max)}%"></i></span><button class="x" data-drop="${esc(k)}" aria-label="Stop showing ${esc(k)}">${ICON.close}</button></li>`).join('')}</ul>`
@@ -181,6 +282,7 @@ function taste() {
   <h3>Add interests</h3>
   <form class="inline" id="addT"><input type="text" id="addTIn" placeholder="e.g. skateboarding" aria-label="New interest"><button class="btn">Add</button></form>
   ${blocked.length ? `<h3>Hidden channels</h3><p class="phint">${blocked.length} channel${blocked.length === 1 ? '' : 's'} you marked “not for me”. <button class="link" id="unblock">Show them again</button></p>` : ''}`;
+  wireWeek();
   body.querySelectorAll('[data-drop]').forEach(b => b.onclick = () => { Algo.dropTopic(S, b.dataset.drop); save(); resetQueue(); b.closest('li').remove(); toast('You won’t see much ' + b.dataset.drop + ' now'); });
   $('adv').oninput = e => { S.set.adv = +e.target.value; applyTuning(); save(); };
   $('addT').onsubmit = e => {
@@ -196,7 +298,12 @@ const sw = (id, on, label, hint) => `<label class="toggle"><span><b>${label}</b>
 function settings() {
   const used = quotaUsed(), Y = sync.Y;
   const maskKey = S.key ? S.key.slice(0, 6) + '…' + S.key.slice(-4) : 'not set';
+  const inst = installState();
   body.innerHTML = `
+  ${inst === 'installed' ? '' : `<h3>App</h3>
+  ${inst === 'prompt' ? `<p class="phint">Put Scroll on your home screen or desktop. It opens full screen, like an app.</p><div class="row"><button class="btn primary" id="sInstall">${ICON.download}Install app</button></div>`
+    : inst === 'ios' ? '<p class="phint">To put Scroll on your home screen: tap the Share button in Safari, then <b>Add to Home Screen</b>. It opens full screen, like an app.</p>'
+    : '<p class="phint">To install Scroll as an app, use your browser’s menu: <b>Install app</b> or <b>Add to Home screen</b>.</p>'}`}
   <h3>Playback</h3>
   ${sw('sAuto', S.set.autoNext, 'Play the next Short automatically', 'Off: Shorts loop until you swipe, like on YouTube.')}
   ${sw('sSound', S.sound, 'Start with sound on')}
@@ -239,6 +346,7 @@ function settings() {
 
   <h3>Start over</h3>
   <div class="row"><button class="btn danger" id="sReset">Forget everything it learned</button></div>`;
+  if ($('sInstall')) $('sInstall').onclick = async () => { if (await install()) toast('Installed'); settings(); };
   $('sSafe').value = S.set.safe; $('sLang').value = S.set.lang; $('sBreak').value = String(S.set.breakMin || 0);
   $('sClean').onchange = e => { S.set.clean = e.target.checked; save(); document.body.classList.toggle('clean', S.set.clean); };
   $('sBreak').onchange = e => { S.set.breakMin = +e.target.value; save(); };

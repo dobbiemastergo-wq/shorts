@@ -1,6 +1,6 @@
 // The feed: a pool of candidate Shorts, what you have seen this session, and the glue to the engine.
 import Algo from '../engine/algo.js';
-import { S, save, quotaUsed, CHIPS, addWatched, addStats } from './store.js';
+import { S, save, quotaUsed, quotaOut, hoursToReset, CHIPS, addWatched, addStats } from './store.js';
 import { details, fetchPlan } from './youtube.js';
 import { toast } from '../ui/dom.js';
 import * as subs from './subs.js';
@@ -15,11 +15,22 @@ const has = id => S.seen.includes(id) || pool.some(v => v.id === id) || hist.som
 // refill when the queue runs low, or when it is mid-sized but all from one or two sources
 const needMore = () => pool.length < 25 || (pool.length < 60 && new Set(pool.map(v => v.srcKey)).size < 3);
 
+let lastErr = 0;
 function errorToast(e) {
-  if (/quota/i.test(e.message)) toast('Daily API quota used up. It resets at midnight Pacific time');
+  console.warn(e);
+  if (Date.now() - lastErr < 60000) return;          // one message a minute is plenty
+  lastErr = Date.now();
+  if (/quota|dailyLimit/i.test(e.message)) toast(`Today’s YouTube quota is used up. It resets in about ${hoursToReset()} h`);
+  else if (/offline/.test(e.message)) toast('You’re offline. Shorts already loaded still play');
   else if (/key|API_KEY|forbidden/i.test(e.message)) toast('API key problem: ' + e.message);
   else toast('Network hiccup, trying again soon');
-  console.warn(e);
+}
+/** Why the feed can't load more right now, in words (or '' if it can). */
+export function stuckReason() {
+  if (!S.key) return 'Add your YouTube API key in Settings to start.';
+  if (quotaOut()) return `Today’s YouTube quota is used up. It resets in about ${hoursToReset()} hours. Meanwhile you can rewatch your Liked Shorts or your Subscriptions.`;
+  if (!navigator.onLine) return 'You’re offline. Connect to the internet and swipe again.';
+  return 'Nothing came back. Check your connection or API key, then swipe to try again.';
 }
 
 async function fetchInto(p, front) {
@@ -32,6 +43,10 @@ async function fetchInto(p, front) {
 /** Top up the pool. force = ignore the rate limit (used when the pool is empty or when steering). */
 export function refill(force) {
   if (fetching) return fetching;
+  if (quotaOut() || !navigator.onLine) {             // nothing to fetch with: still mix in followed channels' cached uploads
+    for (const x of subs.recent(14)) if (!has(x.id) && !S.blocked[x.cid]) { const v = { ...x, src: 'sub', srcType: 'ch', srcKey: 'sub:' + x.cid }; v.t = Algo.terms(v); pool.push(v); }
+    return Promise.resolve();
+  }
   if (!force && (!needMore() || (pool.length >= 10 && Date.now() - lastFetch < 8000))) return Promise.resolve();
   lastFetch = Date.now();
   fetching = (async () => {
@@ -120,9 +135,19 @@ export async function moreFrom(v) {
   catch (e) { errorToast(e); return 0; }
 }
 
+/** A channel was blocked: take its Shorts out of everything queued. */
+export function dropChannel(cid) {
+  for (let i = pool.length - 1; i >= 0; i--) if (pool[i].cid === cid) pool.splice(i, 1);
+  if (reserved && reserved.cid === cid) reserved = null;
+  for (let i = hist.length - 1; i > feed.idx; i--) if (hist[i].cid === cid) hist.splice(i, 1);
+}
+
 /** Play something from your library next. */
-export function queueNext(item, fromSubs) {
-  const v = fromSubs ? { ...item, src: 'sub', srcType: 'ch', srcKey: 'sub:' + item.cid } : { ...item, tags: [], src: 'library', rated: true, srcType: 'library', srcKey: 'library' };
+export function queueNext(item, src) {
+  // src: 'sub' | 'channel' | 'search' (learned from like any Short) or nothing (your library: liked/history)
+  if (src === true) src = 'sub';
+  const v = src ? { ...item, src, srcType: src === 'search' ? 'q' : 'ch', srcKey: src + ':' + (src === 'search' ? (item.srcKey || '').split(':').slice(1).join(':') : item.cid), rated: false, failed: false, nope: false }
+    : { ...item, tags: [], src: 'library', rated: true, srcType: 'library', srcKey: 'library' };
   v.t = Algo.terms(v);
   hist.splice(feed.idx + 1, 0, v);
   return feed.idx + 1;
@@ -134,6 +159,8 @@ export function resetQueue() { pool.length = 0; reserved = null; hist.length = M
 export function whyText(v) {
   if (v.src === 'library') return 'From your library';
   if (v.src === 'sub') return 'New from a channel you subscribe to';
+  if (v.src === 'channel') return 'From ' + (v.ch || 'this channel') + '’s channel';
+  if (v.src === 'search') return 'From your search';
   if (feed.steer && steered(v)) return 'Steering: ' + feed.steer.q;
   if (v.explore) return 'Trying something new for you';
   if (v.why && v.why.length) return 'Because you like ' + v.why.join(', ');
@@ -146,7 +173,7 @@ export function whyText(v) {
 /* ----- survive a refresh: keep the ranked queue (this device) and the session (this tab) ----- */
 const PKEY = 'shortsfeed.pool', SSKEY = 'shortsfeed.sess';
 const slimV = v => ({ id: v.id, title: v.title, ch: v.ch, cid: v.cid, cat: v.cat, tags: (v.tags || []).slice(0, 12), views: v.views, likes: v.likes,
-  comments: v.comments, pub: v.pub, dur: v.dur, src: v.src, srcType: v.srcType, srcKey: v.srcKey, why: v.why, explore: v.explore });
+  comments: v.comments, pub: v.pub, dur: v.dur, desc: (v.desc || '').slice(0, 300), src: v.src, srcType: v.srcType, srcKey: v.srcKey, why: v.why, explore: v.explore });
 export function persist() {
   try {
     const keep = [...(reserved ? [reserved] : []), ...pool].filter(v => v.src !== 'library').slice(0, 120).map(slimV);

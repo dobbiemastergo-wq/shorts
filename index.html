@@ -21,6 +21,7 @@
 <link rel="stylesheet" href="css/base.css">
 <link rel="stylesheet" href="css/feed.css">
 <link rel="stylesheet" href="css/panels.css">
+<link rel="stylesheet" href="css/sheets.css">
 <link rel="stylesheet" href="css/onboarding.css">
 </head>
 <body>
@@ -35,6 +36,7 @@
     </form>
     <nav class="nav" aria-label="Main">
       <button data-nav="feed" class="on"><span data-icon="home"></span>For you</button>
+      <button data-nav="search"><span data-icon="search"></span>Search</button>
       <button data-nav="subs"><span data-icon="users"></span>Subscriptions<i class="badge" id="navBadge" hidden></i></button>
       <button data-nav="liked"><span data-icon="heart"></span>Liked</button>
       <button data-nav="history"><span data-icon="clock"></span>History</button>
@@ -68,11 +70,13 @@
         <div class="status" id="status" hidden></div>
         <div class="paused" id="paused" hidden data-icon="play"></div>
         <div class="speedpill" id="speed" hidden>2× speed</div>
+        <button class="soundhint" id="soundHint" hidden><span data-icon="soundOn"></span>Tap for sound</button>
         <div class="heartpop" id="heart" data-icon="heart"></div>
         <div class="infoclip"><div class="info" id="info">
           <div class="chanrow"><button class="chan" id="chan"></button><span class="age" id="age"></span><button class="subbtn" id="bSub">Subscribe</button></div>
           <p class="title" id="title"></p>
           <span class="why" id="why"></span>
+          <p class="desc" id="desc" hidden></p>
         </div></div>
         <div class="progress" id="progress" aria-label="Seek"><div class="fill" id="pfill"></div></div>
         <div class="rail">
@@ -81,7 +85,7 @@
           <button class="rb" id="bNope" aria-label="Not interested"><span data-icon="nope"></span><small>Not for me</small></button>
           <button class="rb" id="bShare" aria-label="Share"><span data-icon="share"></span><small>Share</small></button>
           <button class="rb" id="bSound" aria-label="Sound"><span data-icon="soundOff"></span><small id="soundTxt">Sound</small></button>
-          <a class="rb deskonly" id="bYT" target="_blank" rel="noopener" aria-label="Open on YouTube"><span data-icon="yt"></span><small>YouTube</small></a>
+          <button class="rb" id="bMore" aria-label="More options"><span data-icon="dots"></span><small>More</small></button>
         </div>
       </div>
       <div class="navbtns">
@@ -100,6 +104,7 @@
       <div class="grab" aria-hidden="true"></div>
       <h2 id="panelTitle" class="sr">Menu</h2>
       <div class="tabs" role="tablist">
+        <button role="tab" data-tab="search">Search</button>
         <button role="tab" data-tab="subs">Subscriptions</button>
         <button role="tab" data-tab="liked">Liked</button>
         <button role="tab" data-tab="history">History</button>
@@ -121,6 +126,21 @@
   </div>
 </div>
 
+<!-- Channel page: half sheet on phones, side panel on computers -->
+<div class="drawer comments" id="chdrawer" hidden>
+  <div class="scrim" data-chclose></div>
+  <div class="panel" role="dialog" aria-modal="true" aria-label="Channel">
+    <div class="phead"><div class="grab" aria-hidden="true"></div><h2 id="chTitle">Channel</h2><button class="iconbtn" data-chclose aria-label="Close" data-icon="close"></button></div>
+    <div class="pbody" id="chbody"></div>
+  </div>
+</div>
+
+<!-- More options for the current Short -->
+<div class="modal actions" id="moreModal" hidden>
+  <div class="scrim" data-close></div>
+  <div class="box" id="moreBox"></div>
+</div>
+
 <!-- Break reminder -->
 <div class="modal" id="breakModal" hidden>
   <div class="scrim"></div>
@@ -140,7 +160,7 @@
     <p class="hint">Pick a topic and the next Shorts lean toward it, still ranked by your taste. Clear it any time.</p>
     <input id="steerIn2" type="search" placeholder="e.g. skateboarding" enterkeyhint="go" aria-label="Topic">
     <div class="chips" id="steerSug"></div>
-    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Steer</button></div>
+    <div class="row end"><button type="button" class="btn" data-close>Cancel</button><button type="button" class="btn" id="steerSearch">Search</button><button class="btn primary">Steer feed</button></div>
   </form>
 </div>
 
@@ -156,6 +176,10 @@
       <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back or forward 5 seconds</dd>
       <dt><kbd>L</kbd></dt><dd>Like</dd>
       <dt><kbd>C</kbd></dt><dd>Comments</dd>
+      <dt><kbd>O</kbd></dt><dd>Channel page</dd>
+      <dt><kbd>.</kbd></dt><dd>More options (speed, captions…)</dd>
+      <dt><kbd>-</kbd> <kbd>+</kbd></dt><dd>Volume</dd>
+      <dt><kbd>0</kbd>–<kbd>9</kbd></dt><dd>Jump to 0–90%</dd>
       <dt><kbd>F</kbd></dt><dd>Subscribe to the channel</dd>
       <dt><kbd>N</kbd></dt><dd>Not for me</dd>
       <dt><kbd>M</kbd></dt><dd>Sound on or off</dd>

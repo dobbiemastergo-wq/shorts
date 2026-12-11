@@ -41,6 +41,14 @@ export const ICON = {
   back: P('<path d="M15 5l-7 7 7 7"/>'),
   comment: P('<path d="M4.5 5.5h15v10.5h-8l-4.5 3.5v-3.5h-2.5z"/>'),
   users: P('<circle cx="9" cy="8.5" r="3.2"/><path d="M3 19c.8-3.3 3.2-5 6-5s5.2 1.7 6 5"/><path d="M15.5 5.6a3.2 3.2 0 010 5.8M17.5 14.4c1.8.6 3 2.2 3.5 4.6"/>'),
+  dots: P('<circle cx="5.5" cy="12" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/><circle cx="18.5" cy="12" r="1.6" fill="currentColor"/>'),
+  speed: P('<path d="M12 20a8 8 0 118-8"/><path d="M12 12l4.5-3"/>'),
+  cc: P('<rect x="3" y="5.5" width="18" height="13" rx="3"/><path d="M10.5 10.2a2.3 2.3 0 100 3.6M17 10.2a2.3 2.3 0 100 3.6"/>'),
+  link: P('<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1"/><path d="M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/>'),
+  info: P('<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5.5M12 7.8v.2"/>'),
+  block: P('<circle cx="12" cy="8.5" r="3.5"/><path d="M4.5 20c1.2-3.6 4-5.5 7.5-5.5"/><path d="M15.5 15.5l5 5M20.5 15.5l-5 5"/>'),
+  download: P('<path d="M12 4v11"/><path d="M7 10.5l5 5 5-5"/><path d="M5 20h14"/>'),
+  volume: P('<path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16.5 8.5a5 5 0 010 7"/>'),
   check: P('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
 };
 

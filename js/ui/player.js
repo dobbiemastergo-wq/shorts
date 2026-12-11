@@ -1,7 +1,7 @@
 // Two YouTube players: one plays, the other quietly loads the next Short so a swipe switches instantly.
 import { S } from '../core/store.js';
 
-const VARS = { playsinline: 1, controls: 0, rel: 0, modestbranding: 1, iv_load_policy: 3, mute: 1, autoplay: 1, fs: 0, disablekb: 1, cc_load_policy: 0, origin: location.origin };
+const VARS = { playsinline: 1, controls: 0, rel: 0, modestbranding: 1, iv_load_policy: 3, mute: 1, autoplay: 1, fs: 0, disablekb: 1, origin: location.origin };
 const P = [];             // YT.Player instances
 const wraps = [];         // their wrapper elements
 let active = 0, cuedId = null, on = {};
@@ -30,6 +30,7 @@ export async function init(handlers) {
 }
 
 function onState(i, e) {
+  if (e.data === 1 && S.set.cc && !ccOn[i]) captions(i, true);
   if (i !== active) {
     // the hidden player started the next Short: hold it at the start, already buffered
     if (e.data === 1 && warm[i]) { warm[i] = false; try { P[i].pauseVideo(); P[i].seekTo(0, true); } catch (err) { /* ignore */ } }
@@ -66,10 +67,10 @@ export function play(id) {
     wraps[active].classList.add('on');
     P[active].playVideo();
   } else {
-    P[active].loadVideoById({ videoId: id, suggestedQuality: 'hd1080' });
+    ccOn[active] = false; P[active].loadVideoById({ videoId: id, suggestedQuality: 'hd1080' });
   }
   cuedId = null;
-  setRate(1);
+  setRate(base);
   sound();
   track();
 }
@@ -78,16 +79,28 @@ export function cue(id) {
   if (!id || cuedId === id) return;
   const other = 1 - active;
   // load (not just cue) so YouTube actually buffers it; the state handler pauses it right away
-  try { P[other].mute(); warm[other] = true; P[other].loadVideoById({ videoId: id, suggestedQuality: 'hd1080' }); cuedId = id; } catch (e) { cuedId = null; warm[other] = false; }
+  try { P[other].mute(); warm[other] = true; ccOn[other] = false; P[other].loadVideoById({ videoId: id, suggestedQuality: 'hd1080' }); cuedId = id; } catch (e) { cuedId = null; warm[other] = false; }
 }
 export const cued = () => cuedId;
+let canSound = false;   // set after the first touch/key on the page; unmuting earlier makes browsers pause the video
+export function enableSound() { canSound = true; sound(); }
 export function sound() {
   try {
-    if (S.sound) { P[active].unMute(); P[active].setVolume(100); } else P[active].mute();
+    if (S.sound && canSound) { P[active].unMute(); P[active].setVolume(S.vol ?? 100); } else P[active].mute();
     P[1 - active].mute();
   } catch (e) { /* player not ready */ }
 }
-let rateNow = 1;
+let rateNow = 1, base = 1;
+/** Your chosen speed (holding for 2x returns to it). */
+export function setBase(r) { base = r; setRate(r); }
+export const baseRate = () => base;
+export function setVolume(v) { S.vol = v; try { P[active].setVolume(v); } catch (e) { /* ignore */ } }
+const ccOn = [false, false];
+function captions(i, on) {
+  try { if (on) { P[i].loadModule('captions'); P[i].setOption('captions', 'fontSize', 1); } else P[i].unloadModule('captions'); ccOn[i] = on; } catch (e) { /* not available */ }
+}
+/** Captions on or off (YouTube's own, when the video has them). */
+export function setCaptions(on) { for (let i = 0; i < P.length; i++) captions(i, on); }
 export function setRate(r) { rateNow = r; try { P[active].setPlaybackRate(r); } catch (e) { /* ignore */ } }
 export const pause = () => { try { P[active].pauseVideo(); } catch (e) { /* ignore */ } };
 export const resume = () => { try { P[active].playVideo(); } catch (e) { /* ignore */ } };
