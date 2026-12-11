@@ -1,7 +1,7 @@
 // The feed: a pool of candidate Shorts, what you have seen this session, and the glue to the engine.
 import Algo from '../engine/algo.js';
 import { S, save, quotaUsed, quotaOut, hoursToReset, CHIPS, addWatched, addStats } from './store.js';
-import { details, fetchPlan, explainError, lastApiError } from './youtube.js';
+import { details, fetchPlan, explainError, lastApiError, lastFilter } from './youtube.js';
 import { toast } from '../ui/dom.js';
 import * as subs from './subs.js';
 
@@ -32,12 +32,23 @@ export function stuckReason() {
   if (quotaOut()) return `Today’s YouTube quota is used up. It resets in about ${hoursToReset()} hours. Meanwhile you can rewatch your Liked Shorts or your Subscriptions.`;
   if (!navigator.onLine) return 'You’re offline. Connect to the internet and swipe again.';
   const why = explainError(lastApiError); if (why) return why;
+  if (lastCrash) return `Something went wrong in the app: “${lastCrash.message}”. Please send a screenshot of this to Claude. Swipe to try again.`;
+  const d = lastDiag, f = lastFilter;
+  if (d) {
+    const parts = [];
+    if (d.seen) parts.push(`${d.seen} already seen`);
+    if (f) for (const [k, label] of [['lang', 'in another language'], ['wide', 'not vertical'], ['long', 'longer than 3 minutes'], ['embed', 'not playable outside YouTube']]) if (f[k]) parts.push(`${f[k]} ${label}`);
+    return `The last search (“${d.q}”) found ${d.found} videos, but none could be shown${parts.length ? ': ' + parts.join(', ') : ''}. Swipe to try again.`;
+  }
   return 'Nothing came back. Check your connection or API key, then swipe to try again.';
 }
 
+let lastDiag = null, lastCrash = null;
 async function fetchInto(p, front) {
   const r = await fetchPlan(p);
-  const vs = await details(r.ids.filter(id => !has(id)).slice(0, 50), r.key);
+  const fresh = r.ids.filter(id => !has(id));
+  lastDiag = { q: p.q || p.cid || p.type, found: r.ids.length, seen: r.ids.length - fresh.length };
+  const vs = await details(fresh.slice(0, 50), r.key);
   for (const v of vs) if (!S.blocked[v.cid] && !has(v.id)) { v.srcType = p.type; v.srcKey = r.key; front ? pool.unshift(v) : pool.push(v); }
   return vs.length;
 }
@@ -53,6 +64,7 @@ export function refill(force) {
   lastFetch = Date.now();
   fetching = (async () => {
     try {
+      lastCrash = null;
       // new uploads from channels you follow go into the mix for free
       for (const x of subs.recent(7)) if (!has(x.id) && !S.blocked[x.cid]) { const v = { ...x, src: 'sub', keep: true, srcType: 'ch', srcKey: 'sub:' + x.cid }; v.t = Algo.terms(v); pool.push(v); }
       for (let tries = 0, max = pool.length < 10 || force ? 3 : 1; tries < max && (needMore() || force); tries++) {
@@ -64,7 +76,10 @@ export function refill(force) {
       }
       if (pool.length > 160) { pool.sort((a, b) => (b._s ?? 0) - (a._s ?? 0)); pool.length = 120; }
       save(true); persist();
-    } catch (e) { errorToast(e); }
+    } catch (e) {
+      if (e instanceof TypeError || e instanceof ReferenceError || e instanceof RangeError) { lastCrash = e; console.error(e); }   // a bug, not a YouTube answer
+      errorToast(e);
+    }
     finally { fetching = null; }
   })();
   return fetching;
@@ -73,7 +88,7 @@ export function refill(force) {
 /** Pick the next Short (or the one already picked ahead for preloading). */
 export function take() {
   if (reserved) { const v = reserved; reserved = null; return v; }
-  return pick();
+  try { return pick(); } catch (e) { lastCrash = e; console.error(e); return null; }
 }
 const steered = v => sess.boost && v.t.some(t => sess.boost.has(t));
 function pick() {

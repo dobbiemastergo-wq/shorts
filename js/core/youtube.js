@@ -45,7 +45,18 @@ export async function details(ids, src) {
   // part=player with maxHeight returns the embed size, i.e. the video's shape: Shorts are vertical (or square)
   const j = await api('videos', { part: 'snippet,contentDetails,statistics,status,player', id: ids.join(','), maxResults: 50, maxHeight: 1000 }, 1);
   const shape = x => (x.player && x.player.embedWidth && x.player.embedHeight) ? x.player.embedWidth / x.player.embedHeight : 0;
-  return j.items.filter(x => x.status.embeddable && dur(x.contentDetails.duration) <= 180 && dur(x.contentDetails.duration) > 0 && shape(x) <= 1.1 && langOk(x.snippet)).map(x => {
+  // count why videos are dropped, so an empty feed can say what happened
+  const f = { asked: ids.length, got: j.items.length, embed: 0, long: 0, wide: 0, lang: 0, kept: 0 };
+  const keep = j.items.filter(x => {
+    const d = dur(x.contentDetails.duration);
+    if (!x.status.embeddable) { f.embed++; return false; }
+    if (!(d > 0 && d <= 180)) { f.long++; return false; }
+    if (shape(x) > 1.1) { f.wide++; return false; }
+    if (!langOk(x.snippet)) { f.lang++; return false; }
+    f.kept++; return true;
+  });
+  lastFilter = f;
+  return keep.map(x => {
     const st = x.statistics || {};
     const v = { id: x.id, title: x.snippet.title, ch: x.snippet.channelTitle, cid: x.snippet.channelId, cat: x.snippet.categoryId,
       tags: x.snippet.tags || [], views: +(st.viewCount || 0), likes: st.likeCount != null ? +st.likeCount : null, comments: st.commentCount != null ? +st.commentCount : null,
@@ -55,6 +66,9 @@ export async function details(ids, src) {
     return v;
   });
 }
+
+/** What the last details() call kept and dropped (for the "nothing came back" message). */
+export let lastFilter = null;
 
 /** Comments for a video (1 unit a page). order: 'relevance' (top) or 'time' (newest).
     Returns { items, next } or null when comments are turned off. */
