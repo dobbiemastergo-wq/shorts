@@ -78,6 +78,10 @@ details ol{padding-left:20px;margin:8px 0}
   <h1>Your feed,<br><span>your rules.</span></h1>
   <p class="lead">Swipe through Shorts. Every swipe, rewatch, like and skip trains a recommender that lives only on this phone.</p>
 
+  <label for="stok">Already set up on another device?</label>
+  <input id="stok" type="text" autocomplete="off" spellcheck="false" placeholder="Paste your GitHub sync token (ghp_…) and tap Start">
+  <p class="hint">Your key, likes and algorithm come over from the other device, so you can skip everything below.</p>
+
   <label for="key">YouTube Data API key</label>
   <input id="key" type="text" autocomplete="off" spellcheck="false" placeholder="AIza…">
   <details><summary>How to get a free key (3 minutes)</summary>
@@ -145,9 +149,9 @@ let S;
 const fresh=()=>({key:'',w:{},ch:{},blocked:{},seen:[],tok:{},q:{},quota:{day:'',used:0},sound:false,seeds:[],cats:{}});
 try{S=Object.assign(fresh(),JSON.parse(localStorage.getItem(SKEY)||'{}'))}catch(e){S=fresh()}
 if(!S.v2){for(const k in S.w)S.w[k]=Math.max(-6,Math.min(6,S.w[k]*0.5));for(const k in S.q)S.q[k]*=0.5;S.v2=1}
-const save=()=>{try{S.seen=S.seen.slice(-4000);localStorage.setItem(SKEY,JSON.stringify(S))}catch(e){}};
+const save=(quiet)=>{if(!quiet){S.updated=Date.now();schedulePush()}try{S.seen=S.seen.slice(-4000);localStorage.setItem(SKEY,JSON.stringify(S))}catch(e){}};
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()};
-const spend=n=>{if(S.quota.day!==today())S.quota={day:today(),used:0};S.quota.used+=n;save()};
+const spend=n=>{if(S.quota.day!==today())S.quota={day:today(),used:0};S.quota.used+=n;save(true)};
 const region=(navigator.language.split('-')[1]||'US').toUpperCase();
 
 /* ---------- API ---------- */
@@ -173,6 +177,81 @@ async function details(ids,src){
     const v={id:x.id,title:x.snippet.title,ch:x.snippet.channelTitle,cid:x.snippet.channelId,cat:x.snippet.categoryId,tags:x.snippet.tags||[],views:+(x.statistics.viewCount||0),dur:dur(x.contentDetails.duration),src};
     v.t=terms(v);return v});
 }
+
+/* ---------- device sync via a secret GitHub Gist ---------- */
+const YKEY='shortsfeed.sync',GFILE='shorts-sync.json',GH='https://api.github.com/';
+let Y;try{Y=JSON.parse(localStorage.getItem(YKEY)||'{}')}catch(e){Y={}}
+const saveY=()=>{try{localStorage.setItem(YKEY,JSON.stringify(Y))}catch(e){}};
+const SYNCED=['key','w','ch','cats','q','blocked','seen','seeds','tok','v2','histImported','sound','updated'];
+let pushT=0,syncing=false;
+function schedulePush(){if(!Y.token)return;clearTimeout(pushT);pushT=setTimeout(()=>sync().catch(()=>{}),15000)}
+async function gh(path,opt={}){
+  const r=await fetch(GH+path,{...opt,headers:{Authorization:'Bearer '+Y.token,Accept:'application/vnd.github+json','Content-Type':'application/json'}});
+  if(r.status===401)throw new Error('GitHub rejected the token. Make a new one with the gist box ticked.');
+  if(!r.ok)throw new Error('GitHub error '+r.status);
+  return r.json();
+}
+async function findGist(){
+  if(Y.gist)return Y.gist;
+  for(let page=1;page<=5;page++){
+    const list=await gh('gists?per_page=100&page='+page);
+    const g=list.find(g=>g.files&&g.files[GFILE]);if(g){Y.gist=g.id;saveY();return g.id}
+    if(list.length<100)break;
+  }
+  return null;
+}
+async function readRemote(){
+  const id=await findGist();if(!id)return null;
+  const g=await gh('gists/'+id);const f=g.files[GFILE];if(!f)return null;
+  let txt=f.content;if(f.truncated)txt=await (await fetch(f.raw_url)).text();
+  try{return JSON.parse(txt)}catch(e){return null}
+}
+async function writeRemote(){
+  const data={};for(const k of SYNCED)data[k]=S[k];
+  const body={description:'Shorts feed sync (private data for your Shorts page)',files:{[GFILE]:{content:JSON.stringify(data)}}};
+  if(Y.gist)await gh('gists/'+Y.gist,{method:'PATCH',body:JSON.stringify(body),keepalive:JSON.stringify(body).length<60000});
+  else{const g=await gh('gists',{method:'POST',body:JSON.stringify({...body,public:false})});Y.gist=g.id}
+}
+function mergeIn(R){
+  const localNewer=(S.updated||0)>(R.updated||0);
+  for(const m of['w','ch','cats','q']){const a=S[m]||{},b=R[m]||{},o={};
+    for(const k of new Set([...Object.keys(a),...Object.keys(b)]))o[k]=k in a&&k in b?(localNewer?a[k]:b[k]):(k in a?a[k]:b[k]);S[m]=o}
+  S.blocked={...(R.blocked||{}),...S.blocked};
+  S.seen=[...new Set([...(R.seen||[]),...S.seen])].slice(-4000);
+  S.seeds=[...new Set([...(localNewer?S.seeds:R.seeds||[]),...(localNewer?R.seeds||[]:S.seeds)])].slice(0,40);
+  S.tok={...(R.tok||{}),...S.tok};
+  if(!S.key&&R.key)S.key=R.key;
+  if(!localNewer&&R.sound!=null)S.sound=R.sound;
+  S.v2=S.v2||R.v2;S.histImported=Math.max(S.histImported||0,R.histImported||0);
+}
+async function sync(){
+  if(!Y.token||syncing)return;syncing=true;
+  try{
+    const R=await readRemote();
+    const localChanged=(S.updated||0)>(Y.at||0), remoteChanged=R&&(R.updated||0)>(Y.at||0);
+    if(R&&remoteChanged){
+      if(localChanged)mergeIn(R);
+      else{for(const k of SYNCED)if(k in R&&k!=='key')S[k]=R[k];if(R.key&&!S.key)S.key=R.key}
+      if(typeof pool!=='undefined')pool.length=0;
+    }
+    if(!R||localChanged){S.updated=Math.max(Date.now(),S.updated||0);await writeRemote()}
+    Y.at=Math.max(S.updated||0,R&&R.updated||0);Y.ok=Date.now();Y.err='';saveY();
+    save(true);
+  }catch(e){Y.err=e.message;saveY();throw e}
+  finally{syncing=false}
+}
+document.addEventListener('visibilitychange',()=>{if(!Y.token)return;
+  if(document.hidden){clearTimeout(pushT);if((S.updated||0)>(Y.at||0))sync().catch(()=>{})}
+  else sync().catch(()=>{})});
+setInterval(()=>{if(Y.token&&!document.hidden)sync().catch(()=>{})},90000);
+async function connectSync(token,say){
+  Y={token:token.trim()};saveY();
+  say('Connecting to GitHub…');
+  try{await sync();say('Synced. Use the same token on your other devices.')}
+  catch(e){Y={};saveY();throw e}
+}
+const ago=t=>{if(!t)return'never';const m=Math.round((Date.now()-t)/60000);return m<1?'just now':m<60?m+' min ago':Math.round(m/60)+' h ago'};
+const TOKEN_URL='https://github.com/settings/tokens/new?scopes=gist&description=Shorts%20feed%20sync';
 
 /* ---------- watch history import ---------- */
 function parseHistory(text){
@@ -438,6 +517,11 @@ function menu(){
   <label>API quota today</label><div class="bar"><i style="width:${Math.min(100,used/100)}%"></i></div><p class="hint">${used.toLocaleString()} of 10,000 units</p>
   <label>Watch history</label><div class="row"><button class="btn" id="mHist">Import from Google Takeout</button></div>
   <input id="mFile" type="file" class="hide" accept=".zip,.json,.html,application/zip,application/json,text/html"><p class="hint" id="mHistMsg"></p>
+  <label>Sync between devices</label>
+  ${Y.token?`<p class="hint">Connected. Last synced ${ago(Y.ok)}.${Y.err?' Problem: '+esc(Y.err):''}</p><div class="row"><button class="btn" id="mSyncNow">Sync now</button><button class="btn red" id="mUnsync">Disconnect</button></div>`
+  :`<p class="hint">Keeps this algorithm the same on your phone and laptop, through a secret Gist in your GitHub account. <a href="${TOKEN_URL}" target="_blank" rel="noopener">Make a token</a> (the gist box is already ticked, set expiration to No expiration), then paste it here and on your other device.</p>
+  <div class="row"><input id="mTok" type="text" autocomplete="off" spellcheck="false" placeholder="ghp_…" style="flex:1"><button class="btn" id="mSync">Connect</button></div>`}
+  <p class="hint" id="mSyncMsg"></p>
   <label>Backup</label><div class="row"><button class="btn" id="mCopy">Copy algorithm</button><button class="btn" id="mPaste">Restore from text</button></div>
   <textarea id="mTxt" class="hide" style="margin-top:10px" placeholder="Paste a copied algorithm here"></textarea>
   <label>Reset</label><div class="row"><button class="btn" id="mKey">Change API key or interests</button><button class="btn red" id="mReset">Forget everything</button></div>
@@ -453,6 +537,11 @@ function menu(){
   $('mKey').onclick=()=>{$('sheet').classList.add('hide');openSetup()};
   $('mReset').onclick=e=>{if(e.target.dataset.sure){const k=S.key;S=fresh();S.key=k;save();location.reload()}else{e.target.dataset.sure=1;e.target.textContent='Tap again to wipe'}};
   $('mClose').onclick=closeMenu;
+  const sm=t=>$('mSyncMsg').textContent=t;
+  if($('mSync'))$('mSync').onclick=async()=>{const t=$('mTok').value;if(!/^(ghp_|github_pat_)\w{20,}$/.test(t.trim())){sm('That does not look like a GitHub token. It starts with ghp_.');return}
+    try{await connectSync(t,sm);menu()}catch(e){sm(e.message)}};
+  if($('mSyncNow'))$('mSyncNow').onclick=async()=>{sm('Syncing…');try{await sync();menu()}catch(e){sm(e.message)}};
+  if($('mUnsync'))$('mUnsync').onclick=()=>{Y={};saveY();menu()};
 }
 function closeMenu(){$('sheet').classList.add('hide');if(paused)togglePause()}
 $('sheet').addEventListener('click',e=>{if(e.target.id==='sheet')closeMenu()});
@@ -469,6 +558,12 @@ function openSetup(){
 }
 $('start').onclick=async()=>{
   const btn=$('start');$('err').textContent='';
+  const stok=$('stok').value.trim();
+  if(stok){btn.disabled=true;
+    try{await connectSync(stok,t=>btn.textContent=t);
+      if(!S.key){Y={};saveY();throw new Error('Connected, but no saved setup was found. Set this device up normally first, then connect sync from the menu.')}
+      $('stok').value='';$('setup').classList.add('hide');btn.disabled=false;btn.textContent='Start scrolling';startFeed();return}
+    catch(e){$('err').textContent=e.message;btn.disabled=false;btn.textContent='Start scrolling';return}}
   const key=$('key').value.trim();if(!/^AIza[\w-]{30,}$/.test(key)){$('err').textContent='That does not look like an API key. It starts with AIza.';return}
   const custom=$('custom').value.split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
   const seeds=[...new Set([...picked,...custom])];
@@ -497,7 +592,8 @@ async function startFeed(){
     events:{onReady:()=>{ready=true;show(0)},onStateChange:onState,onError:onErr}});
 }
 if(location.protocol==='file:'){$('err').textContent='Heads up: videos will not play from a downloaded file. Use https://dobbiemastergo-wq.github.io/shorts/'}
-S.key&&(S.seeds.length||Object.keys(S.w).length)?startFeed():openSetup();
+(async()=>{if(Y.token){try{await sync()}catch(e){}}
+S.key&&(S.seeds.length||Object.keys(S.w).length)?startFeed():openSetup()})();
 }
 </script>
 </body>
