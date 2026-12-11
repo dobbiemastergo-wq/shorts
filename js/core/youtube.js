@@ -11,7 +11,11 @@ export const region = () => LANG_REGION[S.set.lang] || navRegion;
 /* YouTube sometimes limits how fast one key may search (HTTP 429 / rateLimitExceeded). Back off searches only;
    other sources (channels, trending) keep working meanwhile. */
 let searchUntil = 0, searchBackoff = 0, lastSearch = 0;
-export const searchCooling = () => Math.max(0, Math.ceil((Math.max(searchUntil, S.searchOut || 0) - Date.now()) / 1000));
+/** Searches made today (YouTube's day, Pacific time). */
+export const searchesToday = () => (S.qs && S.qs.day === quotaDay() ? S.qs.n : 0);
+/* If YouTube once cut searches off after n of them in a day, stay a little under that from then on. */
+const overBudget = () => S.qcap && searchesToday() >= S.qcap;
+export const searchCooling = () => Math.max(overBudget() ? hoursToReset() * 3600 : 0, Math.ceil((Math.max(searchUntil, S.searchOut || 0) - Date.now()) / 1000));
 /** YouTube's own words from the last refused search. */
 export let searchMsg = '';
 const RATE = /rateLimitExceeded|userRateLimitExceeded|RESOURCE_EXHAUSTED|429/i;
@@ -34,7 +38,7 @@ export async function api(path, params, cost) {
       const daily = /day|daily/i.test(searchMsg) || searchBackoff >= 4 * 60e3;
       searchBackoff = Math.min(15 * 60e3, searchBackoff ? searchBackoff * 2 : 60e3);
       searchUntil = Date.now() + searchBackoff;
-      if (daily) { S.searchOut = Date.now() + hoursToReset() * 36e5; save(true); }
+      if (daily) { S.searchOut = Date.now() + hoursToReset() * 36e5; if (searchesToday() >= 10) S.qcap = Math.max(10, searchesToday() - 3); save(true); }
       const err = new Error('searchCooling'); err.detail = reason; throw err;   // not a key problem: don't show it as one
     }
     if (/quotaExceeded|dailyLimitExceeded/i.test(reason)) { S.quota.out = quotaDay(); save(true); }
@@ -158,7 +162,7 @@ function langOk(sn) {
 const lang = () => S.set.lang === 'any' ? '' : S.set.lang === 'auto' ? (navigator.language || 'en').split('-')[0] : S.set.lang;
 
 /** Channels a creator features on their channel page: "if you like them, try these". Cached for a week. */
-async function related(cid) {
+export async function related(cid) {
   S.rel = S.rel || {};
   const e = S.rel[cid];
   if (e && Date.now() - e.at < 7 * 864e5) return e.c;
@@ -210,6 +214,7 @@ export async function fetchPlan(p) {
   // space searches out a little so a burst of swipes doesn't trip YouTube's rate limit
   const gap = lastSearch + 1500 - Date.now(); if (gap > 0) await new Promise(r => setTimeout(r, gap));
   lastSearch = Date.now();
+  S.qs = { day: quotaDay(), n: searchesToday() + 1 };
   const j = await api('search', q, 100);
   S.tok[tk] = j.nextPageToken || '';
   return { ids: j.items.map(x => x.id.videoId).filter(Boolean), key: tk };

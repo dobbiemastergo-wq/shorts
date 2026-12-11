@@ -4,6 +4,7 @@ import { S, save, quotaUsed, quotaOut, hoursToReset, CHIPS, addWatched, addStats
 import { details, fetchPlan, explainError, lastApiError, lastFilter, searchCooling, searchMsg } from './youtube.js';
 import { toast } from '../ui/dom.js';
 import * as subs from './subs.js';
+import { seeds, discoverPlan, noteFetched, noteView } from './discover.js';
 
 export const pool = [];          // candidates, unranked
 export const hist = [];          // shown this session, in order
@@ -51,21 +52,12 @@ export function stuckReason() {
   return `Nothing came back (queue ${pool.length}, quota ${quotaUsed()}). Check your connection or API key, then swipe to try again.`;
 }
 
-/** Channels to get Shorts from without searching: liked channels, follows, and channels in your likes and watch history. */
-function fallbackChannels() {
-  const sc = {};
-  const add = (c, x) => { if (c && !S.blocked[c] && !((S.ch[c] || 0) < 0)) sc[c] = (sc[c] || 0) + x; };
-  for (const [c, v] of Object.entries(S.ch)) add(c, v);
-  for (const c of Object.keys(S.subs || {})) add(c, 3);
-  for (const v of S.likes.slice(0, 200)) add(v.cid, 1);
-  for (const v of S.watched.slice(0, 300)) add(v.cid, (v.pct || 0) >= 60 ? 0.5 : 0.1);
-  return Object.entries(sc).sort((a, b) => b[1] - a[1]).map(x => x[0]);
-}
-const SRC_NAME = { tr: 'trending', ch: 'a channel', rc: 'similar channels' };
+const fallbackChannels = () => seeds().map(x => x[0]);
+const SRC_NAME = { tr: 'trending', ch: 'a channel', rc: 'similar channels', dc: 'new channels' };
 let tried = [], lastCrash = null;
 async function fetchInto(p, front) {
   let r;
-  try { r = await fetchPlan(p); }
+  try { r = p.type === 'dc' ? await discoverPlan() : await fetchPlan(p); }
   catch (e) {
     // a key / quota problem stops everything; any other failure only skips this source
     if (e instanceof TypeError || e instanceof ReferenceError || /quota|offline/i.test(e.message) || explainError(e)) throw e;
@@ -77,7 +69,8 @@ async function fetchInto(p, front) {
   const vs = await details(fresh.slice(0, 50), r.key);
   d.f = fresh.length ? lastFilter : null;
   let n = 0;
-  for (const v of vs) if (!S.blocked[v.cid] && !has(v.id)) { v.srcType = p.type; v.srcKey = r.key; front ? pool.unshift(v) : pool.push(v); n++; }
+  for (const v of vs) if (!S.blocked[v.cid] && !has(v.id)) { v.srcType = p.type; v.srcKey = r.key; if (r.via) v.via = r.via; front ? pool.unshift(v) : pool.push(v); n++; }
+  if (p.type === 'dc') noteFetched(r.cid, n);
   // a source that brings nothing back counts as a miss, so the planner stops wasting quota on it
   if (!n) { const sb = S.sb[p.type] || (S.sb[p.type] = { a: 1, b: 1 }); sb.b += 1; }
   tried.push(d); if (tried.length > 6) tried.shift();
@@ -100,22 +93,32 @@ export function refill(force) {
       for (let tries = 0, max = searchCooling() ? 1 : pool.length < 10 || force ? 3 : 1; tries < max && (needMore() || force); tries++) {
         let p;
         if (feed.steer && (tries === 0 || Math.random() < 0.7)) p = { type: 'q', q: feed.steer.q };
-        else p = Algo.plan(S, { quotaUsed: quotaUsed(), bored: Algo.bored(sess), blocked: S.blocked, chips: CHIPS, rc: true, noSearch: searchCooling() > 0 });
+        else p = Algo.plan(S, { quotaUsed: quotaUsed(), bored: Algo.bored(sess), blocked: S.blocked, chips: CHIPS, rc: true, dc: seeds().length > 0, noSearch: searchCooling() > 0 });
         if (feed.steer && p.type === 'q' && searchCooling()) break;
         await fetchInto(p);
         force = false;
       }
       // still nothing to show: fall back to a plain search for your strongest interest
       if (pool.length < 10 && searchCooling()) {
-        // searches are paused: try a few channels you like (cheap, and not rate-limited the same way)
+        // searches are paused: new channels found through the ones you like, and the ones you like themselves
         const chans = fallbackChannels().filter(c => !(S.chf[c] > Date.now() - 10 * 60e3)).slice(0, 20);
-        for (let k = 0, start = pool.length; k < 4 && pool.length < start + 3 && chans.length; k++) await fetchInto({ type: 'ch', cid: chans.splice(Math.floor(Math.random() * chans.length), 1)[0] });
+        for (let k = 0, start = pool.length; k < 5 && pool.length < start + 3; k++) {
+          if (k % 2 === 0 || !chans.length) await fetchInto({ type: 'dc' });
+          else await fetchInto({ type: 'ch', cid: chans.splice(Math.floor(Math.random() * chans.length), 1)[0] });
+        }
       } else if (!pool.length) {
         const top = Object.entries(S.w).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 5).map(x => x[0]);
         const q = top[Math.floor(Math.random() * top.length)] || S.seeds[0] || CHIPS[Math.floor(Math.random() * CHIPS.length)];
         await fetchInto({ type: 'q', q });
       }
-      if (pool.length) tried = [];
+      // last resort, so there is always something to scroll: Shorts you liked, until YouTube answers again
+      if (!pool.length && S.likes.length) {
+        const shown = new Set(hist.map(v => v.id));
+        const re = S.likes.filter(x => !shown.has(x.id)).sort(() => Math.random() - 0.5).slice(0, 8);
+        for (const x of re) { const v = { ...x, src: 'replay', keep: true, rated: true, srcType: 'replay', srcKey: 'replay', tags: [] }; v.t = Algo.terms(v); pool.push(v); }
+        if (re.length) toast('Replaying Shorts you liked while YouTube catches up');
+      }
+      if (pool.some(v => v.src !== 'replay')) tried = [];
       if (pool.length > 160) { pool.sort((a, b) => (b._s ?? 0) - (a._s ?? 0)); pool.length = 120; }
       save(true); persist();
     } catch (e) {
@@ -167,6 +170,7 @@ export async function at(i) {
 /** Learn from one finished view. Returns the engine's labels. */
 export function learn(v, o) {
   const L = Algo.update(S, v, o, sess);
+  noteView(v, L);
   if (!o.repeat) { addWatched(v, o.played / Math.max(1, o.dur)); addStats(o.played); }
   v.rated = true;
   save(); persist();
@@ -236,7 +240,7 @@ export function whyText(v) {
 /* ----- survive a refresh: keep the ranked queue (this device) and the session (this tab) ----- */
 const PKEY = 'shortsfeed.pool', SSKEY = 'shortsfeed.sess';
 const slimV = v => ({ id: v.id, al: v.al ?? '', title: v.title, ch: v.ch, cid: v.cid, cat: v.cat, tags: (v.tags || []).slice(0, 12), views: v.views, likes: v.likes,
-  comments: v.comments, pub: v.pub, dur: v.dur, desc: (v.desc || '').slice(0, 300), src: v.src, srcType: v.srcType, srcKey: v.srcKey, why: v.why, explore: v.explore });
+  comments: v.comments, pub: v.pub, dur: v.dur, desc: (v.desc || '').slice(0, 300), src: v.src, srcType: v.srcType, srcKey: v.srcKey, via: v.via, why: v.why, explore: v.explore });
 export function persist() {
   try {
     const keep = [...(reserved ? [reserved] : []), ...pool].filter(v => v.src !== 'library').slice(0, 120).map(slimV);

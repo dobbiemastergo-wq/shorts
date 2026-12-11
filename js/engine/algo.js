@@ -18,7 +18,7 @@ const PRIOR = { e: 0, s: -0.6, l: -1.6 };
 const VALUE = { e: 1.0, l: 1.0, s: -1.2 };
 const MAXF = 4000;
 // tunable settings (tuned in simulation)
-const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, lr: 0.6, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nCap: 30, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5, crowd: 0.2, rcMul: 1, fresh: 0.2, evLost: 15, evGap: 0.5, evQuota: 0.6, qDiv: 3 };
+const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, lr: 0.6, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nCap: 30, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5, crowd: 0.2, rcMul: 1, dcMul: 1.2, fresh: 0.2, evLost: 15, evGap: 0.5, evQuota: 0.6, qDiv: 3 };
 const sig = z => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
@@ -291,11 +291,11 @@ function softPick(entries, temp, rnd) {
   for (let i = 0; i < top.length; i++) { r -= ex[i]; if (r <= 0) return top[i][0]; }
   return top[0][0];
 }
-const COST = { q: 101, fresh: 101, x: 101, ch: 2, tr: 2, rc: 3 };
+const COST = { q: 101, fresh: 101, x: 101, ch: 2, tr: 2, rc: 3, dc: 3 };
 function plan(S, ctx, rnd = Math.random) {
   const quotaFrac = clamp((ctx.quotaUsed || 0) / 10000, 0, 1);
   const chans = Object.entries(S.ch).filter(([c, v]) => v > 0.4 && !(ctx.blocked || {})[c] && !(S.chf[c] > Date.now() - 4 * 36e5)).sort((a, b) => b[1] - a[1]);
-  const opts = ctx.noSearch ? ['tr'] : ['q', 'fresh', 'x', 'tr']; if (chans.length) opts.push('ch'); if (chans.length && ctx.rc) opts.push('rc');
+  const opts = ctx.noSearch ? ['tr'] : ['q', 'fresh', 'x', 'tr']; if (chans.length) opts.push('ch'); if (chans.length && ctx.rc) opts.push('rc'); if (ctx.dc) opts.push('dc');
   let best = opts[0], bs = -1;
   for (const o of opts) {
     const sb = S.sb[o] || { a: 1, b: 1 };
@@ -305,9 +305,11 @@ function plan(S, ctx, rnd = Math.random) {
     if (o === 'tr') s *= P.trMul;
     if (o === 'ch') s *= P.chMul;
     if (o === 'rc') s *= P.rcMul;
+    if (o === 'dc') s *= P.dcMul;
     if (s > bs) { bs = s; best = o; }
   }
-  if (quotaFrac > 0.97) best = chans.length ? 'ch' : 'tr';
+  if (quotaFrac > 0.97) best = chans.length ? 'ch' : ctx.dc ? 'dc' : 'tr';
+  if (best === 'dc') return { type: 'dc' };
   if (best === 'ch' || best === 'rc') { const c = softPick(chans, 1.5, rnd); return { type: best, cid: c }; }
   if (best === 'tr') { const cats = Object.entries(S.cats).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]); return { type: 'tr', cat: cats.length && rnd() < 0.7 ? softPick(cats, 1, rnd) : '' }; }
   if (best === 'x') return { type: 'x', q: exploreQuery(S, ctx, rnd) };
@@ -343,5 +345,5 @@ function evict(pool, won, quotaFrac = 0) {
   return n;
 }
 
-const Algo = { P, evict, buildContext, sharpen, crowd, recency, terms, seedFromProfile, profile, init, features, predict, rank, update, labels, newSession, note, plan, dropTopic, block, durB, prune, bored };
+const Algo = { P, betaS, evict, buildContext, sharpen, crowd, recency, terms, seedFromProfile, profile, init, features, predict, rank, update, labels, newSession, note, plan, dropTopic, block, durB, prune, bored };
 export default Algo;
