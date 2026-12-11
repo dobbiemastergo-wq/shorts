@@ -56,20 +56,24 @@
     <section class="viewer">
       <div class="card" id="card">
         <div class="stage" id="stage">
-          <div class="pl"><div id="pA"></div></div>
-          <div class="pl"><div id="pB"></div></div>
-          <div class="cover" id="cover"></div>
+          <div class="strip" id="strip">
+            <div class="peek prev" id="peekPrev"></div>
+            <div class="pl"><div id="pA"></div></div>
+            <div class="pl"><div id="pB"></div></div>
+            <div class="cover" id="cover"></div>
+            <div class="peek next" id="peekNext"></div>
+          </div>
         </div>
         <div class="touch" id="touch" aria-label="Video. Swipe or use arrow keys for the next Short, tap to pause, double tap to like."></div>
         <div class="status" id="status" hidden></div>
         <div class="paused" id="paused" hidden data-icon="play"></div>
         <div class="speedpill" id="speed" hidden>2× speed</div>
         <div class="heartpop" id="heart" data-icon="heart"></div>
-        <div class="info">
+        <div class="infoclip"><div class="info" id="info">
           <div class="chanrow"><button class="chan" id="chan"></button><span class="age" id="age"></span><button class="subbtn" id="bSub">Subscribe</button></div>
           <p class="title" id="title"></p>
           <span class="why" id="why"></span>
-        </div>
+        </div></div>
         <div class="progress" id="progress" aria-label="Seek"><div class="fill" id="pfill"></div></div>
         <div class="rail">
           <button class="rb" id="bLike" aria-label="Like" aria-pressed="false"><span data-icon="heart"></span><small id="likeN"></small></button>

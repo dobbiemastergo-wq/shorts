@@ -5,6 +5,7 @@ const VARS = { playsinline: 1, controls: 0, rel: 0, modestbranding: 1, iv_load_p
 const P = [];             // YT.Player instances
 const wraps = [];         // their wrapper elements
 let active = 0, cuedId = null, on = {};
+const warm = [false, false];   // hidden player is loading the next Short: pause it as soon as it starts
 let played = 0, lastT = -1, loops = 0, trackT = 0;
 
 function loadApi() {
@@ -29,7 +30,11 @@ export async function init(handlers) {
 }
 
 function onState(i, e) {
-  if (i !== active) return;
+  if (i !== active) {
+    // the hidden player started the next Short: hold it at the start, already buffered
+    if (e.data === 1 && warm[i]) { warm[i] = false; try { P[i].pauseVideo(); P[i].seekTo(0, true); } catch (err) { /* ignore */ } }
+    return;
+  }
   if (e.data === 1) on.playing && on.playing();
   if (e.data === 0) {
     if (S.set.autoNext) on.ended && on.ended();
@@ -57,7 +62,7 @@ export function play(id) {
   if (cuedId === id) {
     try { P[active].pauseVideo(); P[active].mute(); } catch (e) { /* ignore */ }
     wraps[active].classList.remove('on');
-    active = other;
+    active = other; warm[active] = false;
     wraps[active].classList.add('on');
     P[active].playVideo();
   } else {
@@ -72,7 +77,8 @@ export function play(id) {
 export function cue(id) {
   if (!id || cuedId === id) return;
   const other = 1 - active;
-  try { P[other].mute(); P[other].cueVideoById({ videoId: id, suggestedQuality: 'hd1080' }); cuedId = id; } catch (e) { cuedId = null; }
+  // load (not just cue) so YouTube actually buffers it; the state handler pauses it right away
+  try { P[other].mute(); warm[other] = true; P[other].loadVideoById({ videoId: id, suggestedQuality: 'hd1080' }); cuedId = id; } catch (e) { cuedId = null; warm[other] = false; }
 }
 export const cued = () => cuedId;
 export function sound() {

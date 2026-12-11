@@ -57,7 +57,23 @@ function mergeIn(R) {
   S.seen = [...new Set([...(R.seen || []), ...S.seen])].slice(-4000);
   S.seeds = [...new Set([...(localNewer ? S.seeds : R.seeds || []), ...(localNewer ? R.seeds || [] : S.seeds)])].slice(0, 40);
   S.tok = { ...(R.tok || {}), ...S.tok };
-  for (const k of ['m', 'n', 'dq', 'sb', 'set', 'subs']) if (!localNewer && R[k]) S[k] = R[k];
+  // the learned model: per feature, keep whichever device has seen more evidence for it
+  if (R.m && R.n) {
+    const n0 = S.n || {}, n1 = R.n, m = { e: {}, s: {}, l: {} }, n = {};
+    const keys = new Set([...Object.keys(n0), ...Object.keys(n1)]);
+    for (const h of ['e', 's', 'l']) { for (const k in (S.m || {})[h] || {}) keys.add(k); for (const k in R.m[h] || {}) keys.add(k); }
+    for (const k of keys) {
+      const a = n0[k] || 0, b = n1[k] || 0, useR = b > a || (b === a && !localNewer);
+      for (const h of ['e', 's', 'l']) {
+        const mine = ((S.m || {})[h] || {})[k], theirs = (R.m[h] || {})[k];
+        const v = useR ? (theirs ?? mine) : (mine ?? theirs);
+        if (v != null) m[h][k] = v;
+      }
+      n[k] = Math.max(a, b);
+    }
+    S.m = m; S.n = n;
+  }
+  for (const k of ['dq', 'sb', 'set', 'subs']) if (!localNewer && R[k]) S[k] = R[k];
   S.subSeen = Math.max(S.subSeen || 0, R.subSeen || 0);
   S.noSH = { ...(R.noSH || {}), ...S.noSH }; S.chf = { ...(R.chf || {}), ...S.chf };
   S.likes = byId(S.likes, R.likes, 1000); S.watched = byId(S.watched, R.watched, 300);

@@ -7,8 +7,36 @@ import { $, ICON, toast, thumb, ytUrl, compact, ago } from './dom.js';
 import * as subs from '../core/subs.js';
 import { app } from './app.js';
 
-let cur = null, shownAt = 0, fails = 0, busy = false, progT = 0;
-const card = $('card'), stage = $('stage');
+let cur = null, shownAt = 0, fails = 0, busy = false, progT = 0, moving = false;
+const card = $('card'), stage = $('stage'), strip = $('strip'), infoEl = $('info');
+
+/* ----- the strip: current Short in the middle, previous above, next below; it follows your finger ----- */
+const EASE = 'cubic-bezier(.22,.8,.24,1)';
+function setDy(px, ms) {
+  for (const el of [strip, infoEl]) {
+    el.style.transition = ms ? `transform ${ms}ms ${EASE}` : 'none';
+    el.style.transform = px ? `translate3d(0,${px}px,0)` : '';
+  }
+}
+function fillPeeks() {
+  const n = hist[feed.idx + 1] || peek(), p = hist[feed.idx - 1];
+  $('peekNext').style.backgroundImage = n ? `url("${thumb(n.id)}")` : '';
+  $('peekPrev').style.backgroundImage = p ? `url("${thumb(p.id)}")` : '';
+}
+/** Slide to the next (dir 1) or previous (dir -1) Short, continuing from where a drag left off. */
+async function go(dir, fromPx = 0) {
+  const i = feed.idx + dir;
+  if (moving) return;
+  if (busy || i < 0) { setDy(0, 220); return; }
+  moving = true;
+  fillPeeks();
+  const h = stage.clientHeight;
+  const ms = Math.round(Math.max(140, 300 * (1 - Math.abs(fromPx) / h)));
+  setDy(-dir * h, ms);
+  await new Promise(r => setTimeout(r, ms));
+  moving = false;
+  await show(i, true);
+}
 
 const panelOpen = () => ['drawer', 'steerModal', 'keysModal', 'breakModal', 'onb'].some(id => !$(id).hidden) || (!$('cdrawer').hidden && !matchMedia('(min-width: 900px)').matches);
 
@@ -24,25 +52,23 @@ function leave() {
 }
 
 /** Show the Short at position i of this session. */
-export async function show(i) {
-  if (i < 0 || busy) return;
+export async function show(i, slid) {
+  if (i < 0 || busy) { if (slid) setDy(0, 220); return; }
   busy = true;
   try {
     leave();
-    const dir = i > feed.idx ? 1 : -1;
     let v = hist[i];
     if (!v) { status('Finding Shorts for you…'); v = await at(i); }
-    if (!v) { status(S.key ? 'Nothing came back. Check your connection or API key, then swipe to try again.' : 'Add your API key in Settings to start.'); return; }
+    if (!v) { setDy(0, 220); status(S.key ? 'Nothing came back. Check your connection or API key, then swipe to try again.' : 'Add your API key in Settings to start.'); return; }
     status('');
     feed.idx = i; cur = v; shownAt = Date.now();
     setPaused(false);
-    // slide in
-    stage.style.transition = 'none'; stage.style.transform = `translateY(${dir * 24}%)`; stage.offsetHeight;
-    stage.style.transition = ''; stage.style.transform = '';
-    // cover with the thumbnail until the video actually moves
+    // cover with the thumbnail until the video actually moves (same image the slide ended on, so no jump)
     const cover = $('cover'); cover.style.backgroundImage = `url("${thumb(v.id)}")`;
-    if (player.cued() !== v.id) cover.classList.remove('off');
+    cover.classList.remove('off');            // hidden again the moment playback starts
     render();
+    setDy(0, 0);
+    if (!slid) { infoEl.classList.remove('fadein'); infoEl.offsetWidth; infoEl.classList.add('fadein'); }
     if (!$('cdrawer').hidden) app.openComments(v);
     player.play(v.id);
     const myId = v.id, t0 = Date.now();
@@ -52,12 +78,13 @@ export async function show(i) {
       if (cur && cur.id === myId && (t > 0.15 || Date.now() - t0 > 3000)) cover.classList.add('off');
       if (d > 0) $('pfill').style.transform = `scaleX(${Math.min(1, t / d)})`;
     }, 120);
-    // preload the next one
+    // preload the next one (and the thumbnails either side, for the slide)
     setTimeout(() => {
       if (cur !== v) return;
       const n = hist[i + 1] || peek();
       if (n) { player.cue(n.id); new Image().src = thumb(n.id); }
-    }, 600);
+      fillPeeks();
+    }, 250);
     refill();
   } finally { busy = false; }
 }
@@ -85,8 +112,8 @@ function renderSound() {
   $('soundTxt').textContent = S.sound ? 'Sound on' : 'Muted';
 }
 
-export const next = () => show(feed.idx + 1);
-export const prev = () => show(feed.idx - 1);
+export const next = () => go(1);
+export const prev = () => go(-1);
 
 /* ----- actions ----- */
 function popHeart() { const h = $('heart'); h.classList.remove('pop'); h.offsetWidth; h.classList.add('pop'); }
@@ -168,17 +195,22 @@ touch.addEventListener('pointermove', e => {
   if (!g) return;
   const dy = e.clientY - g.y;
   if (Math.abs(dy) > 10 || Math.abs(e.clientX - g.x) > 10) { g.moved = true; clearTimeout(g.timer); }
-  if (g.moved && !g.hold) { stage.style.transition = 'none'; stage.style.transform = `translateY(${dy * 0.35}px)`; }
+  if (g.moved && !g.hold && !moving) {
+    if (!g.peeked) { fillPeeks(); g.peeked = true; }
+    const edge = dy > 0 && feed.idx <= 0;            // nothing above the first Short: resist
+    setDy(edge ? dy * 0.25 : dy, 0);
+  }
 });
 const endGesture = e => {
   if (!g) return;
   clearTimeout(g.timer);
-  stage.style.transition = ''; stage.style.transform = '';
-  const dy = e.clientY - g.y, quick = Date.now() - g.t < 600, held = g.hold;
+  const dy = e.clientY - g.y, dt = Date.now() - g.t, held = g.hold, moved = g.moved;
+  const flick = dt < 300 && Math.abs(dy) > 30, far = Math.abs(dy) > stage.clientHeight * 0.2;
   g = null;
   player.sound();                                   // unlock sound inside a user gesture
   if (held) { player.setRate(1); $('speed').hidden = true; return; }
-  if (Math.abs(dy) > 60 || (quick && Math.abs(dy) > 30)) { dy < 0 ? next() : prev(); return; }
+  if (moved && (far || flick) && !(dy > 0 && feed.idx <= 0)) { go(dy < 0 ? 1 : -1, dy); return; }
+  if (moved) { setDy(0, 220); return; }
   if (e.type === 'pointercancel') return;
   const now = Date.now();
   if (now - lastTap < 300) { clearTimeout(tapT); lastTap = 0; if (cur && !cur.liked) like(true); else popHeart(); return; }
@@ -191,7 +223,7 @@ touch.addEventListener('contextmenu', e => e.preventDefault());
 let wheelLock = 0;
 $('card').parentElement.addEventListener('wheel', e => {
   if (panelOpen() || Date.now() < wheelLock || Math.abs(e.deltaY) < 25) return;
-  wheelLock = Date.now() + 650; e.deltaY > 0 ? next() : prev();
+  wheelLock = Date.now() + 550; e.deltaY > 0 ? next() : prev();
 }, { passive: true });
 
 /* ----- progress bar: tap or drag to seek ----- */

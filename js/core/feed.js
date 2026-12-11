@@ -46,7 +46,7 @@ export function refill(force) {
         force = false;
       }
       if (pool.length > 160) { pool.sort((a, b) => (b._s ?? 0) - (a._s ?? 0)); pool.length = 120; }
-      save(true);
+      save(true); persist();
     } catch (e) { errorToast(e); }
     finally { fetching = null; }
   })();
@@ -91,11 +91,12 @@ export function learn(v, o) {
   const L = Algo.update(S, v, o, sess);
   if (!o.repeat) { addWatched(v, o.played / Math.max(1, o.dur)); addStats(o.played); }
   v.rated = true;
-  save();
+  save(); persist();
   if (L.skip && !(feed.steer && steered(v))) {
     // thin out the queue from the source that just missed, and re-pick the preloaded one if it is similar
     if (v.srcKey) for (let i = pool.length - 1; i >= 0; i--) if (pool[i].srcKey === v.srcKey && Math.random() < 0.4) pool.splice(i, 1);
-    if (reserved && (reserved.cid === v.cid || reserved.srcKey === v.srcKey || reserved.t.some(t => v.t.includes(t)))) dropReserved();
+    // keep the already-loaded next Short (instant swipe) unless it's from the very channel you just skipped
+    if (reserved && reserved.cid === v.cid) dropReserved();
   }
   return L;
 }
@@ -141,3 +142,21 @@ export function whyText(v) {
   if ((v.srcKey || '').startsWith('pop:')) return 'Popular with people into ' + v.srcKey.slice(4);
   return v.srcType === 'tr' ? 'Trending near you' : 'Exploring something new';
 }
+
+/* ----- survive a refresh: keep the ranked queue (this device) and the session (this tab) ----- */
+const PKEY = 'shortsfeed.pool', SSKEY = 'shortsfeed.sess';
+const slimV = v => ({ id: v.id, title: v.title, ch: v.ch, cid: v.cid, cat: v.cat, tags: (v.tags || []).slice(0, 12), views: v.views, likes: v.likes,
+  comments: v.comments, pub: v.pub, dur: v.dur, src: v.src, srcType: v.srcType, srcKey: v.srcKey, why: v.why, explore: v.explore });
+export function persist() {
+  try {
+    const keep = [...(reserved ? [reserved] : []), ...pool].filter(v => v.src !== 'library').slice(0, 120).map(slimV);
+    localStorage.setItem(PKEY, JSON.stringify({ at: Date.now(), items: keep }));
+    const { boost, ...ss } = sess;
+    sessionStorage.setItem(SSKEY, JSON.stringify(ss));
+  } catch (e) { /* storage full or blocked */ }
+}
+try {
+  const o = JSON.parse(localStorage.getItem(PKEY) || 'null');
+  if (o && Date.now() - o.at < 2 * 864e5) for (const v of o.items) if (!S.seen.includes(v.id) && !S.blocked[v.cid]) { v.t = Algo.terms(v); pool.push(v); }
+} catch (e) { /* start with an empty queue */ }
+try { const o = JSON.parse(sessionStorage.getItem(SSKEY) || 'null'); if (o) Object.assign(sess, o); } catch (e) { /* new session */ }

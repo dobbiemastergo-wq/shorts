@@ -37,7 +37,13 @@ export function replaceState(o) {
 
 export function save(quiet) {
   if (!quiet) { S.updated = Date.now(); hooks.changed && hooks.changed(); }
-  try { S.seen = S.seen.slice(-4000); localStorage.setItem(SKEY, JSON.stringify(S)); } catch (e) { /* storage full or blocked */ }
+  S.seen = S.seen.slice(-4000);
+  try { localStorage.setItem(SKEY, JSON.stringify(S)); }
+  catch (e) {
+    // storage full: drop the bulkiest, least important history and try once more
+    try { localStorage.removeItem('shortsfeed.pool'); S.seen = S.seen.slice(-1500); S.watched = S.watched.slice(0, 100); localStorage.setItem(SKEY, JSON.stringify(S)); }
+    catch (e2) { console.warn('Could not save: storage is full or blocked', e2); }
+  }
 }
 
 export const today = () => { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
