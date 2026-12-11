@@ -138,16 +138,17 @@ details ol{padding-left:20px;margin:8px 0}
 
 <div id="sheet" class="hide"><div class="pan" id="pan"></div></div>
 
+<script src="algo.js"></script>
 <script>
 {
 const $=id=>document.getElementById(id);
 const SKEY='shortsfeed.v1', API='https://www.googleapis.com/youtube/v3/';
 const CHIPS=['gaming','minecraft','football','basketball','comedy skits','memes','cooking','street food','cars','fitness','anime','music','dance','science','tech','animals','cats','dogs','satisfying','art','fashion','travel','fails','pranks','movies','edits','asmr','life hacks','history','space'];
-const STOP=new Set('the a an and or of to in on for with is are was it this that my your you i me we our at by from be as so but not no yes how what why when who all just get got do does did can will new vs its out up off one more most best video videos short shorts ytshorts viral fyp foryou trending subscribe shortvideo shortsfeed tiktok reels funny official het een van met voor niet zijn wat als maar ook nog naar dit deze hoe wie waarom mijn jij wij zij bij uit door over tot dan aan der die das und ist ich nicht ein eine los las del que por para con una'.split(' '));
 
 let S;
 const fresh=()=>({key:'',w:{},ch:{},blocked:{},seen:[],tok:{},q:{},quota:{day:'',used:0},sound:false,seeds:[],cats:{}});
 try{S=Object.assign(fresh(),JSON.parse(localStorage.getItem(SKEY)||'{}'))}catch(e){S=fresh()}
+Algo.init(S);
 if(!S.v2){for(const k in S.w)S.w[k]=Math.max(-6,Math.min(6,S.w[k]*0.5));for(const k in S.q)S.q[k]*=0.5;S.v2=1}
 const save=(quiet)=>{if(!quiet){S.updated=Date.now();schedulePush()}try{S.seen=S.seen.slice(-4000);localStorage.setItem(SKEY,JSON.stringify(S))}catch(e){}};
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()};
@@ -163,18 +164,12 @@ async function api(path,params,cost){
   return j;
 }
 const dur=s=>{const m=/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(s||'')||[];return(+m[1]||0)*3600+(+m[2]||0)*60+(+m[3]||0)};
-function terms(v){
-  const out=new Set();
-  const words=(v.title+' '+v.tags.slice(0,12).join(' ')).toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu)||[];
-  for(const w of words)if(w.length>2&&!STOP.has(w)&&!/^\d+$/.test(w))out.add(w);
-  for(const t of v.tags.slice(0,8)){const p=t.toLowerCase().trim();if(p.includes(' ')&&p.length<30&&!/short/.test(p))out.add(p)}
-  return[...out].slice(0,24);
-}
+const terms=Algo.terms;
 async function details(ids,src){
   if(!ids.length)return[];
   const j=await api('videos',{part:'snippet,contentDetails,statistics,status',id:ids.join(','),maxResults:50},1);
   return j.items.filter(x=>x.status.embeddable&&dur(x.contentDetails.duration)<=180&&dur(x.contentDetails.duration)>0).map(x=>{
-    const v={id:x.id,title:x.snippet.title,ch:x.snippet.channelTitle,cid:x.snippet.channelId,cat:x.snippet.categoryId,tags:x.snippet.tags||[],views:+(x.statistics.viewCount||0),dur:dur(x.contentDetails.duration),src};
+    const st=x.statistics||{};const v={id:x.id,title:x.snippet.title,ch:x.snippet.channelTitle,cid:x.snippet.channelId,cat:x.snippet.categoryId,tags:x.snippet.tags||[],views:+(st.viewCount||0),likes:st.likeCount!=null?+st.likeCount:null,pub:Date.parse(x.snippet.publishedAt)||0,dur:dur(x.contentDetails.duration),src};
     v.t=terms(v);return v});
 }
 
@@ -182,7 +177,7 @@ async function details(ids,src){
 const YKEY='shortsfeed.sync',GFILE='shorts-sync.json',GH='https://api.github.com/';
 let Y;try{Y=JSON.parse(localStorage.getItem(YKEY)||'{}')}catch(e){Y={}}
 const saveY=()=>{try{localStorage.setItem(YKEY,JSON.stringify(Y))}catch(e){}};
-const SYNCED=['key','w','ch','cats','q','blocked','seen','seeds','tok','v2','histImported','sound','updated'];
+const SYNCED=['key','w','ch','cats','q','blocked','seen','seeds','tok','v2','histImported','sound','updated','m','n','dq','sb','noSH','chf'];
 let pushT=0,syncing=false;
 function schedulePush(){if(!Y.token)return;clearTimeout(pushT);pushT=setTimeout(()=>sync().catch(()=>{}),15000)}
 async function gh(path,opt={}){
@@ -220,6 +215,8 @@ function mergeIn(R){
   S.seen=[...new Set([...(R.seen||[]),...S.seen])].slice(-4000);
   S.seeds=[...new Set([...(localNewer?S.seeds:R.seeds||[]),...(localNewer?R.seeds||[]:S.seeds)])].slice(0,40);
   S.tok={...(R.tok||{}),...S.tok};
+  for(const k of['m','n','dq','sb'])if(!localNewer&&R[k])S[k]=R[k];
+  S.noSH={...(R.noSH||{}),...S.noSH};S.chf={...(R.chf||{}),...S.chf};
   if(!S.key&&R.key)S.key=R.key;
   if(!localNewer&&R.sound!=null)S.sound=R.sound;
   S.v2=S.v2||R.v2;S.histImported=Math.max(S.histImported||0,R.histImported||0);
@@ -236,7 +233,7 @@ async function sync(){
     }
     if(!R||localChanged){S.updated=Math.max(Date.now(),S.updated||0);await writeRemote()}
     Y.at=Math.max(S.updated||0,R&&R.updated||0);Y.ok=Date.now();Y.err='';saveY();
-    save(true);
+    Algo.init(S);save(true);
   }catch(e){Y.err=e.message;saveY();throw e}
   finally{syncing=false}
 }
@@ -333,53 +330,51 @@ async function importHistory(file,say){
   for(const[k,v]of scale(cat,2,20))S.cats[k]=Math.max(S.cats[k]||0,v);
   const topTerms=scale(term,5,12,3).map(x=>x[0]);
   S.seeds=[...new Set([...S.seeds,...topTerms])].slice(-30);
+  Algo.seedFromProfile(S,0.35);
   S.histImported=Date.now();save();
   return done;
 }
 
-/* ---------- recommender ---------- */
-const pool=[];let fetching=false;
+/* ---------- recommender (engine in algo.js) ---------- */
+const pool=[];let fetching=false;const sess=Algo.newSession();
+window.__shortsDebug=()=>({S,pool,sess,hist});
+const lang=(navigator.language||'en').split('-')[0];
 const has=id=>S.seen.includes(id)||pool.some(v=>v.id===id)||hist.some(v=>v.id===id);
-function pickTerm(){
-  const e=Object.entries(S.w).filter(([k,v])=>v>0.3);
-  if(!e.length)return S.seeds[Math.floor(Math.random()*S.seeds.length)]||'funny';
-  e.sort((a,b)=>b[1]-a[1]);const top=e.slice(0,40);
-  const ex=top.map(([k,v])=>Math.exp(Math.min(v,5)/2.5)*Math.exp(Math.max(-1,Math.min(1,(S.q[k]||0)/3))));
-  let r=Math.random()*ex.reduce((a,b)=>a+b,0);
-  for(let i=0;i<top.length;i++){r-=ex[i];if(r<=0)return top[i][0]}
-  return top[0][0];
+const needMore=()=>pool.length<35||new Set(pool.map(v=>v.srcKey)).size<4;
+async function fetchPlan(p){
+  if(p.type==='ch'){
+    S.chf[p.cid]=Date.now();
+    const tryList=async id=>(await api('playlistItems',{part:'contentDetails',playlistId:id,maxResults:25},1)).items.map(x=>x.contentDetails.videoId);
+    let ids;
+    if(!S.noSH[p.cid]){try{ids=await tryList('UUSH'+p.cid.slice(2))}catch(e){if(/quota|key/i.test(e.message))throw e;S.noSH[p.cid]=1}}
+    if(!ids)ids=await tryList('UU'+p.cid.slice(2));
+    return{ids,key:'ch:'+p.cid};
+  }
+  if(p.type==='tr'){
+    const q={part:'id',chart:'mostPopular',regionCode:region,maxResults:50};if(p.cat)q.videoCategoryId=p.cat;
+    let j;try{j=await api('videos',q,1)}catch(e){if(/quota|key/i.test(e.message)||!p.cat)throw e;delete q.videoCategoryId;j=await api('videos',q,1)}
+    return{ids:j.items.map(x=>x.id),key:'tr'};
+  }
+  const q={part:'id',type:'video',videoDuration:'short',videoEmbeddable:'true',maxResults:20,q:p.q+' #shorts',safeSearch:'moderate',relevanceLanguage:lang};
+  const tk=p.type+':'+p.q;
+  if(p.type==='fresh'){q.order='date';q.publishedAfter=new Date(Date.now()-14*864e5).toISOString()}
+  if(S.tok[tk])q.pageToken=S.tok[tk];
+  const j=await api('search',q,100);
+  S.tok[tk]=j.nextPageToken||'';
+  return{ids:j.items.map(x=>x.id.videoId).filter(Boolean),key:tk};
 }
-function makeQuery(){
-  const r=Math.random();
-  if(r<0.2&&S.seeds.length)return S.seeds[Math.floor(Math.random()*S.seeds.length)];
-  if(r<0.3)return CHIPS[Math.floor(Math.random()*CHIPS.length)];
-  let a=pickTerm();
-  if(Math.random()<0.3){const b=pickTerm();if(b!==a&&!a.includes(b))a+=' '+b}
-  return a;
-}
-const needMore=()=>pool.length<8||new Set(pool.map(v=>v.src)).size<3;
 async function refill(){
   if(fetching)return;fetching=true;
   try{
-    let found=[];
-    for(let tries=0;tries<3&&found.length<8;tries++){
-      if(Math.random()<0.15){
-        const cats=Object.entries(S.cats).sort((a,b)=>b[1]-a[1]);
-        const p={part:'id',chart:'mostPopular',regionCode:region,maxResults:50};
-        if(cats.length&&Math.random()<0.6)p.videoCategoryId=cats[0][0];
-        try{const j=await api('videos',p,1);found=found.concat(await details(j.items.map(x=>x.id).filter(id=>!has(id)),'trending'))}catch(e){if(/quota|key/i.test(e.message))throw e}
-      }else{
-        const q=makeQuery();
-        const p={part:'id',type:'video',videoDuration:'short',videoEmbeddable:'true',maxResults:15,q:q+' #shorts',safeSearch:'moderate'};
-        if(S.tok[q])p.pageToken=S.tok[q];
-        const j=await api('search',p,100);
-        S.tok[q]=j.nextPageToken||'';
-        const ids=j.items.map(x=>x.id.videoId).filter(id=>id&&!has(id));
-        found=found.concat(await details(ids,q));
-      }
+    for(let tries=0;tries<3&&needMore();tries++){
+      const used=S.quota.day===today()?S.quota.used:0;
+      const p=Algo.plan(S,{quotaUsed:used,bored:Algo.bored(sess),blocked:S.blocked,chips:CHIPS});
+      const r=await fetchPlan(p);
+      const vs=await details(r.ids.filter(id=>!has(id)).slice(0,50),r.key);
+      for(const v of vs)if(!S.blocked[v.cid]&&!has(v.id)){v.srcType=p.type;v.srcKey=r.key;pool.push(v)}
     }
-    for(const v of found)if(!S.blocked[v.cid]&&!has(v.id))pool.push(v);
-    save();
+    if(pool.length>160){pool.sort((a,b)=>(b._s??0)-(a._s??0));pool.length=120}
+    save(true);
   }catch(e){
     if(/quota/i.test(e.message))toast('Daily API quota used up, it resets at midnight Pacific');
     else if(/key|API_KEY|forbidden/i.test(e.message)){toast('API key problem: '+e.message);}
@@ -387,32 +382,16 @@ async function refill(){
     console.warn(e);
   }finally{fetching=false}
 }
-function score(v){
-  let s=0,m=[];
-  for(const t of v.t){const w=S.w[t]||0;s+=w;if(w>0.4)m.push([t,w])}
-  s=s/Math.sqrt(v.t.length+1);
-  s+=1.4*(S.ch[v.cid]||0)+0.5*(S.cats[v.cat]||0)+0.12*Math.log10(v.views+10)+0.3*(S.q[v.src]||0);
-  const recent=hist.slice(-6);if(recent.some(h=>h.cid===v.cid))s-=2;
-  const lastSrc=hist.slice(-4).filter(h=>h.src===v.src).length;s-=lastSrc*1.1;
-  const lastTerms=new Set(hist.slice(-3).flatMap(h=>h.t.slice(0,6)));s-=0.35*v.t.slice(0,6).filter(t=>lastTerms.has(t)).length;
-  m.sort((a,b)=>b[1]-a[1]);v.why=m.slice(0,3).map(x=>x[0]);
-  return s+(Math.random()-0.5)*1.2;
-}
 function next(){
-  if(!pool.length)return null;
-  let bi=0,bs=-1e9;for(let i=0;i<pool.length;i++){const s=score(pool[i]);if(s>bs){bs=s;bi=i}}
-  return pool.splice(bi,1)[0];
+  const i=Algo.rank(S,pool,sess);
+  return i<0?null:pool.splice(i,1)[0];
 }
-function learn(v,r){
-  r=Math.max(-4,Math.min(4,r));
-  const lr=0.35,k=1/Math.sqrt(v.t.length+1);
-  for(const key in S.w){S.w[key]*=0.997;if(Math.abs(S.w[key])<0.02)delete S.w[key]}
-  for(const t of v.t)S.w[t]=Math.max(-6,Math.min(6,(S.w[t]||0)+lr*r*k*1.4));
-  S.ch[v.cid]=(S.ch[v.cid]||0)*0.98+lr*r*0.6;
-  S.cats[v.cat]=(S.cats[v.cat]||0)*0.99+lr*r*0.15;
-  if(v.src)S.q[v.src]=Math.max(-3,Math.min(3,(S.q[v.src]||0)+lr*r*0.3));
-  const keys=Object.keys(S.w);if(keys.length>600){keys.sort((a,b)=>Math.abs(S.w[a])-Math.abs(S.w[b]));keys.slice(0,keys.length-600).forEach(x=>delete S.w[x])}
-  save();
+function whyText(v){
+  if(v.src==='youtube')return'From your YouTube feed';
+  if(v.explore)return'Trying something new for you';
+  if(v.why&&v.why.length)return'Because you like '+v.why.join(', ');
+  if((S.ch[v.cid]||0)>1)return'You watch @'+v.ch+' a lot';
+  return v.srcType==='tr'?'Trending near you':'Exploring something new';
 }
 
 /* ---------- player ---------- */
@@ -423,19 +402,19 @@ function loadYT(){
   return new Promise(res=>{window.onYouTubeIframeAPIReady=res;const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.appendChild(s)});
 }
 function setSoundIcon(){$('sw').style.display=S.sound?'none':'';$('bSound').classList.toggle('on',false)}
+let played=0,lastT=-1,playT=0;
+function trackPlay(){
+  clearInterval(playT);played=0;lastT=-1;
+  playT=setInterval(()=>{let t;try{if(P.getPlayerState()!==1){lastT=-1;return}t=P.getCurrentTime()}catch(e){return}
+    if(lastT>=0&&t>=lastT&&t-lastT<1.5)played+=t-lastT;lastT=t},250);
+}
 function leave(){
   if(!cur)return;
-  let t=0,d=cur.dur||1;try{t=P.getCurrentTime()||0;d=P.getDuration()||d}catch(e){}
-  const watched=loops*d+t,frac=watched/d,secs=(Date.now()-shownAt)/1000;
-  let r;
-  if(cur.nope)r=-4;
-  else if(secs<3&&frac<0.5)r=-1.5;
-  else if(frac<0.4&&loops===0)r=-1+frac*1.5;      // bailed early: mild dislike
-  else r=(Math.min(frac,1)-0.5)*2+Math.min(loops,3)*0.7;
-  if(cur.liked)r+=2.2;
-  if(cur.rated)r*=0.4; // repeat visits count less
-  learn(cur,r);cur.rated=true;
-  if(r<0&&cur.src){for(let i=pool.length-1;i>=0;i--)if(pool[i].src===cur.src&&Math.random()<0.6)pool.splice(i,1)}
+  clearInterval(playT);
+  let d=cur.dur||1;try{d=P.getDuration()||d}catch(e){}
+  const o={played,dur:d,loops,liked:!!cur.liked,nope:!!cur.nope,dwell:(Date.now()-shownAt)/1000,repeat:!!cur.rated};
+  const L=Algo.update(S,cur,o,sess);cur.rated=true;save();
+  if(L.skip&&cur.srcKey){for(let i=pool.length-1;i>=0;i--)if(pool[i].srcKey===cur.srcKey&&Math.random()<0.4)pool.splice(i,1)}
 }
 async function show(i){
   if(i<0)return;
@@ -444,17 +423,17 @@ async function show(i){
     if(needMore())refill();
     let v=next();
     if(!v){status('Finding Shorts for you…');await refill();v=next();if(!v){status('Nothing came back. Check your API key or try again later.');return}}
-    hist.push(v);S.seen.push(v.id);
+    hist.push(v);S.seen.push(v.id);Algo.note(sess,v);
   }
   status('');
   const dir=i>idx?1:-1;idx=i;cur=hist[i];loops=0;shownAt=Date.now();paused=false;$('paused').classList.add('hide');
-  if(cur.rated&&dir<0)learn(cur,0.6);
   const st=$('stage');st.style.transition='none';st.style.transform=`translateY(${dir*30}%)`;st.offsetHeight;st.style.transition='';st.style.transform='';
   $('cover').style.backgroundImage=`url(https://i.ytimg.com/vi/${cur.id}/hqdefault.jpg)`;$('cover').classList.remove('off');
   $('ch').textContent='@'+cur.ch;$('ti').textContent=cur.title;
-  $('why').textContent=cur.why&&cur.why.length?'Because you like '+cur.why.join(', '):(cur.src==='trending'?'Trending near you':'Exploring something new');
+  $('why').textContent=whyText(cur);
   $('bLike').classList.toggle('on',!!cur.liked);
-  P.loadVideoById({videoId:cur.id,suggestedQuality:'hd1080'});
+  P.loadVideoById({videoId:cur.id,suggestedQuality:'hd1080'});trackPlay();
+  {const nx=pool[0];if(nx){const im=new Image();im.src=`https://i.ytimg.com/vi/${nx.id}/hqdefault.jpg`}}
   clearInterval(coverT);const myId=cur.id,t0=Date.now();
   coverT=setInterval(()=>{let t=0;try{t=P.getCurrentTime()}catch(e){}
     if(cur.id!==myId||t>0.15||Date.now()-t0>3000){$('cover').classList.add('off');clearInterval(coverT)}},200);
@@ -502,14 +481,14 @@ window.addEventListener('keydown',e=>{
   else if(e.key===' '){e.preventDefault();togglePause()}else if(e.key==='l')like();else if(e.key==='m')$('bSound').click();
 });
 $('bLike').onclick=like;
-$('bNope').onclick=()=>{if(!cur)return;cur.nope=true;S.blocked[cur.cid]=1;toast('Got it. Less like this, and no more @'+cur.ch);show(idx+1)};
+$('bNope').onclick=()=>{if(!cur)return;cur.nope=true;S.blocked[cur.cid]=1;Algo.block(S,cur.cid);toast('Got it. Less like this, and no more @'+cur.ch);show(idx+1)};
 $('bSound').onclick=()=>{S.sound=!S.sound;save();setSoundIcon();if(S.sound){P.unMute();P.setVolume(100)}else P.mute()};
 
 /* ---------- menu ---------- */
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 function menu(){
   if(P&&!paused)togglePause();
-  const top=Object.entries(S.w).sort((a,b)=>b[1]-a[1]).slice(0,24);
+  const top=Object.entries(S.w).filter(([k,v])=>v>0.2).sort((a,b)=>b[1]-a[1]).slice(0,24);
   const used=S.quota.day===today()?S.quota.used:0;
   $('pan').innerHTML=`<h2>Your algorithm</h2>
   <p class="hint">Tap a topic to stop seeing it. Watched ${S.seen.length} Shorts so far.</p>
@@ -527,7 +506,7 @@ function menu(){
   <label>Reset</label><div class="row"><button class="btn" id="mKey">Change API key or interests</button><button class="btn red" id="mReset">Forget everything</button></div>
   <button class="go" id="mClose">Back to scrolling</button>`;
   $('sheet').classList.remove('hide');
-  $('pan').querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{S.w[b.dataset.t]=-3;save();b.remove();pool.length=0;toast('Removed '+b.dataset.t)});
+  $('pan').querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{Algo.dropTopic(S,b.dataset.t);save();b.remove();pool.length=0;toast('Removed '+b.dataset.t)});
   $('mCopy').onclick=async()=>{const {key,...rest}=S;try{await navigator.clipboard.writeText(JSON.stringify(rest));toast('Copied')}catch(e){$('mTxt').classList.remove('hide');$('mTxt').value=JSON.stringify(rest);$('mTxt').select()}};
   $('mHist').onclick=()=>$('mFile').click();
   $('mFile').onchange=async()=>{const f=$('mFile').files[0];if(!f)return;const m=$('mHistMsg');
@@ -575,7 +554,8 @@ $('start').onclick=async()=>{
     await api('videos',{part:'id',chart:'mostPopular',maxResults:1,regionCode:region},1);
     for(const s of seeds){if(!S.seeds.includes(s))S.w[s]=(S.w[s]||0)+3}
     S.seeds=seeds;
-    if(ids.length){const vs=await details([...new Set(ids)].slice(0,50),'');vs.forEach(v=>{learn(v,3.5);S.seen.push(v.id)});$('links').value=''}
+    if(ids.length){const vs=await details([...new Set(ids)].slice(0,50),'');vs.forEach(v=>{Algo.update(S,v,{played:v.dur*2,dur:v.dur,loops:1,liked:true,dwell:99});S.seen.push(v.id)});$('links').value=''}
+    Algo.seedFromProfile(S,0.35);
     const hf=$('hfile').files[0];
     if(hf){try{await importHistory(hf,t=>btn.textContent=t);$('hfile').value=''}catch(e){$('err').textContent=e.message;btn.disabled=false;btn.textContent='Start scrolling';return}}
     save();
