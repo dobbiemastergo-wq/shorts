@@ -12,6 +12,11 @@
    - Short-term session interest + fatigue/diversity penalties (Kuaishou FRec, YouTube DPP diversity).
    - Exploration: uncertainty bonus on unfamiliar topics/channels, more of it when you keep skipping,
      and Thompson sampling over candidate sources (Chapelle & Li; Google "value of exploration").
+   - Multiple interests (Pinterest PinnerSage, Kuaishou KuaiFormer): words are grouped into interests learned from
+     what you enjoy ("redstone", "smp" -> minecraft); fetching picks an interest first so one big interest can't
+     crowd out the rest, and a Short is matched to an interest even when its title never names it.
+   Tried in simulation and left out: Thompson-sampling exploration (worse than the uncertainty bonus here), and
+   letting evidence fade with time (no gain).
    Pure logic, no DOM: the page calls it, and tests/simulate.js runs it against simulated users. */
 const STOP = new Set(('the a an and or of to in on for with is are was it this that my your you i me we our at by from be as so but not no yes how what why when who all just get got do does did can will new vs its out up off one more most best video videos short shorts ytshorts viral fyp foryou trending subscribe shortvideo shortsfeed tiktok reels funny official won don didn doesn isn aren wasn weren couldn shouldn wouldn haven ain '
   + 'het een van met voor niet zijn wat als maar ook nog naar dit deze hoe wie waarom mijn jij wij zij bij uit door over tot dan aan der die das und ist ich nicht ein eine los las del que por para con una').split(' '));
@@ -21,7 +26,7 @@ const PRIOR = { e: 0, s: -0.6, l: -1.6 };
 const VALUE = { e: 1.0, l: 1.0, s: -1.2 };
 const MAXF = 4000;
 // tunable settings (tuned in simulation)
-const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5, crowd: 0.2, rcMul: 1, dcMul: 1.2, fresh: 0.2, evLost: 15, evGap: 0.5, evQuota: 0.6, qDiv: 3, lr2: 0.7, vk: 0.5, vCap: 200, thinS: 0.5 };
+const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5, crowd: 0.5, rcMul: 1, dcMul: 1.2, fresh: 0.2, evLost: 15, evGap: 0.5, evQuota: 0.6, qDiv: 3, lr2: 0.7, vk: 0.5, vCap: 200, thinS: 0.5, rel: 0.7, multi: 1, ctxEvery: 20, fatCtx: 1, wd: 0.998 };
 const sig = z => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
@@ -54,24 +59,37 @@ function init(S) {
   }
   S.n = S.n || {}; S.dq = S.dq || {}; S.sb = S.sb || {}; S.noSH = S.noSH || {}; S.chf = S.chf || {};
   S.w = S.w || {}; S.ch = S.ch || {}; S.cats = S.cats || {}; S.q = S.q || {}; S.seeds = S.seeds || [];
-  S.upd = S.upd || 0;
+  S.upd = S.upd || 0; S.ctx = S.ctx || {}; S.co = S.co || {};
+  S_ctx = S.ctx; ctxVer++;
   return S;
 }
 
+let S_ctx = null;
+/* a Short's topics for "seen this already?": its first title words plus the interests they belong to */
+function itopics(v) {
+  const t = (v.t || []).slice(0, 10);
+  if (!P.fatCtx || !S_ctx) return t;
+  const out = new Set(t); for (const x of t) if (S_ctx[x]) out.add(S_ctx[x]);
+  return [...out];
+}                      // the current word -> interest map (S.ctx), set by init
 function features(v) {
-  if (v._f) return v._f;
+  if (v._f && v._fc === ctxVer) return v._f;
   v.t = v.t || terms(v);
   // content (topic words, channel) carries the signal; broad "meta" buckets get small inputs so they cannot drown it
   const tv = P.xw / Math.sqrt(v.t.length || 1), xm = P.xm;
   const f = [['b', 1]];
   for (const t of v.t) f.push(['w:' + t, tv]);
+  // related words: "redstone door" is still Minecraft even when the title never says so (learned from what you watch)
+  if (P.rel && S_ctx) { const seen = new Set(v.t); for (const t of v.t) { const a = S_ctx[t]; if (a && !seen.has(a)) { seen.add(a); f.push(['w:' + a, tv * P.rel]); } } }
   if (v.cid) f.push(['c:' + v.cid, 1]);
   if (v.cat) f.push(['k:' + v.cat, xm]);
   if (v.al) f.push(['g:' + v.al, xm]);    // audio language, so skipping a language teaches the feed
   f.push(['s:' + srcType(v), xm], ['d:' + durB(v.dur || 30), xm], ['p:' + popB(v.views), xm],
     ['a:' + ageB(v.pub), xm], ['r:' + likeB(v.likes, v.views), xm]);
+  v._fc = ctxVer;
   return (v._f = f);
 }
+let ctxVer = 0;
 
 function predict(S, v) {
   const f = features(v), o = {};
@@ -122,7 +140,7 @@ function fatigue(sess, v) {
     // interest-aware: repeating something you just enjoyed costs little, repeating what you skipped costs a lot
     const w = Math.pow(0.8, i) * (r.adv == null ? 0.7 : r.adv > 0.3 ? P.enjoyFat : r.adv < 0 ? 1 : 0.6);
     // after a skip that was the channel's fault, similar topics are not tiring
-    f += P.jac * w * (r.adv < 0 ? 0.3 + 0.7 * (r.tb ?? 1) : 1) * jacc(v.t.slice(0, 10), r.t.slice(0, 10));
+    f += P.jac * w * (r.adv < 0 ? 0.3 + 0.7 * (r.tb ?? 1) : 1) * jacc(itopics(v), r.t);
     if (r.cid === v.cid && i < 5) f += P.chFat * w;
     if (r.srcKey && r.srcKey === v.srcKey && i < 3) f += 0.35;
   });
@@ -226,8 +244,9 @@ function update(S, v, o, sess) {
   L.chBlame = neg ? B.ch : 0;
 
   // retrieval profile: which topics/channels to go and search for
-  for (const t in S.w) { S.w[t] *= 0.998; if (Math.abs(S.w[t]) < 0.02) delete S.w[t]; }
+  for (const t in S.w) { S.w[t] *= P.wd; if (Math.abs(S.w[t]) < 0.02) delete S.w[t]; }
   for (const t of v.t) S.w[t] = clamp((S.w[t] || 0) + 0.3 * a * k * 1.4 * tf(t), -6, 6);
+  if (!neg) { const inf = new Set(v.t.map(t => S.ctx[t]).filter(x => x && !v.t.includes(x))); for (const x of inf) S.w[x] = clamp((S.w[x] || 0) + 0.3 * a * k * 1.4 * 0.5, -6, 6); }
   if (v.cid) S.ch[v.cid] = clamp((S.ch[v.cid] || 0) * 0.99 + 0.25 * a * cf, -6, 6);
   if (v.cat) S.cats[v.cat] = clamp((S.cats[v.cat] || 0) * 0.995 + 0.05 * a * (neg ? 1 - B.ch : 1), -4, 4);
   if (v.srcKey) S.q[v.srcKey] = clamp((S.q[v.srcKey] || 0) + 0.1 * a * (neg ? 1 - B.ch : 1), -3, 3);
@@ -250,10 +269,36 @@ function update(S, v, o, sess) {
     for (const r of sess.recent) if (r.id === v.id) { r.adv = L.adv; r.tb = neg ? 1 - B.ch : 1; }
     sess.n++;
   }
+  if (L.adv > 0.3) learnCtx(S, v);
   if (++S.upd % 50 === 0) prune(S);
+  if (S.upd % P.ctxEvery === 0) refreshCtx(S);
   return L;
 }
-function note(sess, v) { sess.recent.push({ id: v.id, t: v.t || [], cid: v.cid, srcKey: v.srcKey }); if (sess.recent.length > 12) sess.recent.shift(); }
+
+/* ----- interests: which bigger interest each word belongs to, learned online from Shorts you enjoyed -----
+   (a light, on-device take on item2vec-style co-occurrence and PinnerSage-style interest clusters) */
+const anchorsOf = S => Object.entries(S.w).filter(([t, v]) => v > 1.2 && !t.includes(' ') && !(S.ctx[t])).sort((a, b) => b[1] - a[1]).slice(0, 10).map(x => x[0]);
+function learnCtx(S, v) {
+  const A = new Set(anchorsOf(S)), here = v.t.filter(t => A.has(t));
+  const co = S.co;
+  for (const t of v.t) {
+    const c = co[t] || (co[t] = { _n: 0 });
+    c._n++;
+    for (const a of here) if (a !== t) c[a] = (c[a] || 0) + 1;
+  }
+  const keys = Object.keys(co);
+  if (keys.length > 1500) keys.sort((a, b) => co[a]._n - co[b]._n).slice(0, keys.length - 1200).forEach(k => delete co[k]);
+}
+function refreshCtx(S) {
+  const A = anchorsOf(S); if (!A.length) return;
+  for (const [t, c] of Object.entries(S.co)) {
+    if (c._n < 3 || A.includes(t)) continue;
+    let best = null, bn = 0; for (const a of A) if ((c[a] || 0) > bn) { bn = c[a]; best = a; }
+    if (best && bn / c._n >= 0.3) S.ctx[t] = best; else if (S.ctx[t] && !(S.co[t] && (S.co[t][S.ctx[t]] || 0) / c._n >= 0.2)) delete S.ctx[t];
+  }
+  ctxVer++;
+}
+function note(sess, v) { sess.recent.push({ id: v.id, t: itopics(v), cid: v.cid, srcKey: v.srcKey }); if (sess.recent.length > 12) sess.recent.shift(); }
 
 function prune(S) {
   for (const h of HEADS) {
@@ -375,7 +420,16 @@ function plan(S, ctx, rnd = Math.random) {
   const ws = Object.entries(S.w).filter(([, v]) => v > 0.3).sort((a, b) => b[1] - a[1]);
   // temperature relative to your strongest interest: big profiles (e.g. from a history import) still favour the top
   const qt = ws.length ? clamp(ws[0][1] / P.qDiv, 0.8, P.temp) : P.temp;
-  let q = softPick(ws, qt, rnd) || S.seeds[Math.floor(rnd() * S.seeds.length)] || 'funny';
+  let q;
+  if (P.multi && ws.length) {
+    // pick an interest first (each counts once, however many words it has), then a word inside it
+    const groups = {};
+    for (const [t, v] of ws) { const g = (S.ctx && S.ctx[t]) || t; (groups[g] = groups[g] || []).push([t, v]); }
+    const gs = Object.entries(groups).map(([g, m]) => [g, Math.max(...m.map(x => x[1]))]).sort((a, b) => b[1] - a[1]);
+    const g = softPick(gs, qt, rnd), m = groups[g].sort((a, b) => b[1] - a[1]);
+    q = softPick(m, P.temp, rnd);
+  } else q = softPick(ws, qt, rnd);
+  q = q || S.seeds[Math.floor(rnd() * S.seeds.length)] || 'funny';
   const cx = S.ctx && S.ctx[q];
   if (cx && !q.includes(cx)) q = cx + ' ' + q;                    // "farm" -> "minecraft farm"
   else if (rnd() < 0.25) { const b2 = softPick(ws, P.temp, rnd); if (b2 && b2 !== q && !q.includes(b2) && !b2.includes(q)) q += ' ' + b2; }
