@@ -93,7 +93,7 @@ export function refill(force) {
       for (let tries = 0, max = searchCooling() ? 1 : pool.length < 10 || force ? 3 : 1; tries < max && (needMore() || force); tries++) {
         let p;
         if (feed.steer && (tries === 0 || Math.random() < 0.7)) p = { type: 'q', q: feed.steer.q };
-        else p = Algo.plan(S, { quotaUsed: quotaUsed(), bored: Algo.bored(sess), blocked: S.blocked, chips: CHIPS, rc: true, dc: seeds().length > 0, noSearch: searchCooling() > 0 });
+        else p = Algo.plan(S, { quotaUsed: quotaUsed(), bored: Algo.bored(sess), blocked: S.blocked, chips: CHIPS, rc: true, dc: true, noSearch: searchCooling() > 0 });
         if (feed.steer && p.type === 'q' && searchCooling()) break;
         await fetchInto(p);
         force = false;

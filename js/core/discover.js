@@ -9,7 +9,7 @@
 // likes and skips decide which routes and which channels it keeps following.
 import Algo from '../engine/algo.js';
 import { S } from './store.js';
-import { api, related } from './youtube.js';
+import { api, related, region } from './youtube.js';
 
 const METHODS = ['feat', 'subs', 'ment', 'com', 'pl'];
 const now = () => Date.now();
@@ -33,6 +33,7 @@ export function seeds() {
   for (const c of Object.keys(S.subs || {})) add(c, 3);
   for (const v of S.likes.slice(0, 200)) add(v.cid, 1);
   for (const v of S.watched.slice(0, 300)) add(v.cid, (v.pct || 0) >= 60 ? 0.5 : 0.1);
+  for (const [c, v] of Object.entries(S.bseed || {})) add(c, v);
   return Object.entries(sc).sort((a, b) => b[1] - a[1]);
 }
 
@@ -141,8 +142,41 @@ export async function expand() {
 
 const ready = () => Object.entries(F()).filter(([c, e]) => e.s > 0.05 && !(S.chf[c] > now() - 6 * 36e5) && !((S.ch[c] || 0) > 0.4) && !S.blocked[c]);
 
+/* Starting points when Drift knows no channels you like yet (new profile, or after Reset interests), found
+   without search: channels it has met before, the channels of Shorts you have seen, and creators trending in
+   categories you like whose videos match your interests. About 1-4 quota units, at most every 6 hours. */
+const interest = (title, tags) => Algo.terms({ title: title || '', tags: tags || [] }).reduce((a, t) => a + Math.max(0, S.w[t] || 0), 0);
+export async function bootstrap() {
+  if (S.boot > now() - 6 * 36e5) return 0;
+  S.boot = now();
+  const b = S.bseed = S.bseed || {};
+  let n = 0;
+  const add = (c, x) => { if (!c || S.blocked[c] || (S.ch[c] || 0) < 0) return; if (!b[c]) n++; b[c] = Math.min(1.5, Math.max(b[c] || 0, x)); };
+  for (const [c, e] of Object.entries(S.rel || {})) { add(c, 0.3); for (const x of (e.c || []).slice(0, 5)) add(x, 0.15); }
+  const scored = items => items.filter(x => x.snippet).map(x => [x.snippet.channelId, interest(x.snippet.title, x.snippet.tags)]);
+  try {
+    const ids = S.seen.slice(-50);
+    if (ids.length) for (const [c, i] of scored((await api('videos', { part: 'snippet', id: ids.join(','), maxResults: 50 }, 1)).items || [])) add(c, 0.3 + 0.2 * Math.min(3, i));
+    if (n < 8) {
+      const cats = Object.entries(S.cats || {}).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+      for (const cat of [...new Set([...cats, '20', '28', '24'])].slice(0, 3)) {
+        let items = [];
+        try { items = (await api('videos', { part: 'snippet', chart: 'mostPopular', regionCode: region(), videoCategoryId: cat, maxResults: 50 }, 1)).items || []; }
+        catch (e) { if (hard(e)) throw e; continue; }
+        const sc = scored(items).sort((a, b) => b[1] - a[1]);
+        const good = sc.filter(([, i]) => i > 0).slice(0, 10);
+        for (const [c, i] of good.length ? good : sc.slice(0, 4)) add(c, good.length ? 0.4 + 0.2 * Math.min(3, i) : 0.2);
+        if (n >= 12) break;
+      }
+    }
+  } catch (e) { if (hard(e)) throw e; console.warn(e); }
+  const k = Object.keys(b); if (k.length > 200) k.sort((x, y) => b[x] - b[y]).slice(0, k.length - 200).forEach(c => delete b[c]);
+  return n;
+}
+
 /** The discovery source: candidate video ids from a channel you have not seen (or a playlist's videos). */
 export async function discoverPlan() {
+  if (!seeds().length) await bootstrap();
   let cands = ready();
   if (cands.length < 15 || Math.random() < 0.15) {
     const r = await expand();

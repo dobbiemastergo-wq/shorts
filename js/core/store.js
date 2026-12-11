@@ -76,8 +76,8 @@ export function applyTuning() {
 /** Forget what the feed learned (interests, model, search sources) but keep likes, saved, history, subscriptions,
     hidden channels, stats and settings. Then rebuild a light starting point from the Shorts you liked. */
 export function resetInterests() {
-  for (const k of ['w', 'ch', 'cats', 'q', 'tok', 'sb', 'ctx', 'chf', 'disc', 'dx']) S[k] = {};
-  S.seeds = []; delete S.m; delete S.n; S.histImported = 0;
+  for (const k of ['w', 'ch', 'cats', 'q', 'tok', 'sb', 'ctx', 'chf', 'disc', 'dx', 'bseed']) S[k] = {};
+  S.seeds = []; S.boot = 0; delete S.m; delete S.n; S.histImported = 0;
   Algo.init(S);
   const df = {};
   for (const v of S.likes.slice(0, 200)) for (const t of Algo.terms(v)) df[t] = (df[t] || 0) + 1;
