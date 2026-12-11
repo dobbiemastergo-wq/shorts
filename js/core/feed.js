@@ -43,7 +43,7 @@ export function stuckReason() {
     const uniq = [...new Set(lines)];
     return `Couldn’t find Shorts to show. Tried ${uniq.join('; ')}${uniq.length < lines.length ? ` (${lines.length} times)` : ''}. Swipe to try again.`;
   }
-  return 'Nothing came back. Check your connection or API key, then swipe to try again.';
+  return `Nothing came back (queue ${pool.length}, quota ${quotaUsed()}). Check your connection or API key, then swipe to try again.`;
 }
 
 const SRC_NAME = { tr: 'trending', ch: 'a channel', rc: 'similar channels' };
@@ -73,7 +73,6 @@ export function refill(force) {
   lastFetch = Date.now();
   fetching = (async () => {
     try {
-      lastCrash = null;
       // new uploads from channels you follow go into the mix for free
       for (const x of subs.recent(7)) if (!has(x.id) && !S.blocked[x.cid]) { const v = { ...x, src: 'sub', keep: true, srcType: 'ch', srcKey: 'sub:' + x.cid }; v.t = Algo.terms(v); pool.push(v); }
       for (let tries = 0, max = pool.length < 10 || force ? 3 : 1; tries < max && (needMore() || force); tries++) {
@@ -104,7 +103,7 @@ export function refill(force) {
 /** Pick the next Short (or the one already picked ahead for preloading). */
 export function take() {
   if (reserved) { const v = reserved; reserved = null; return v; }
-  try { return pick(); } catch (e) { lastCrash = e; console.error(e); return null; }
+  try { const v = pick(); if (v) lastCrash = null; return v; } catch (e) { lastCrash = e; console.error(e); return null; }
 }
 const steered = v => sess.boost && v.t.some(t => sess.boost.has(t));
 function pick() {

@@ -135,9 +135,11 @@ function rank(S, pool, sess, rnd = Math.random) {
       ? 1.5 * p.unc + 0.3 * p.value - 0.5 * fat
       : p.value + P.kappa * profile(S, v) + P.crowd * crowd(v) + P.fresh * recency(v) + beta * p.unc + gamma * sessionScore(sess, v) - phi * fat;
     s += (rnd() - 0.5) * 0.15;                       // small tie-breaking noise
+    if (!Number.isFinite(s)) s = -1e8;               // a broken score must never leave the feed with nothing to show
     v._p = p; v._s = s;
     if (s > bs) { bs = s; best = i; }
   }
+  if (best < 0) best = 0;
   const v = pool[best]; v.explore = explore || b;
   v.why = explain(S, v);
   return best;
