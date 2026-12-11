@@ -30,6 +30,12 @@ function normalize() {
     S.mig = 1; S.tok = {};
     try { localStorage.removeItem('shortsfeed.pool'); } catch (e) { /* ignore */ }
   }
+  // skips used to blame a whole topic for one creator: give topics you clearly watch their pull back, once
+  if (!(S.mig >= 3)) {
+    const fixed = Algo.repair(S, [...S.watched.filter(x => (x.pct || 0) >= 60), ...S.likes, ...(S.ytLikes || []), ...(S.saved || [])]);
+    if (fixed.length) console.info('Drift: restored topics', fixed.join(', '));
+    S.mig = 3;
+  }
   applyTuning();
 }
 try { Object.assign(S, JSON.parse(localStorage.getItem(SKEY) || '{}')); } catch (e) { /* start fresh */ }

@@ -53,7 +53,7 @@ function leave() {
   if (cur.failed) return;                           // it never played: nothing to learn
   const { played, loops } = player.watched();
   const d = player.duration() || cur.dur || 30;
-  learn(cur, { played, dur: d, loops, liked: !!cur.liked, nope: !!cur.nope, dwell: (Date.now() - shownAt) / 1000, repeat: !!cur.rated });
+  learn(cur, { played, dur: d, loops, liked: !!cur.liked, nope: !!cur.nope, saved: !!cur.saved, shared: !!cur.shared, subbed: !!cur.subbed, engaged: !!cur.engaged, dwell: (Date.now() - shownAt) / 1000, repeat: !!cur.rated });
 }
 
 /** Show the Short at position i of this session. */
@@ -189,6 +189,7 @@ app.blockChannel = () => blockChannel();
 export async function share() {
   if (!cur) return;
   const url = ytUrl(cur.id);
+  cur.shared = true;
   try {
     if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ title: cur.title, url }); return; }
     await navigator.clipboard.writeText(url); toast('Link copied');
@@ -201,7 +202,7 @@ export function toggleSub() {
     subs.unsubscribe(v.cid);
     toast('Unsubscribed from ' + v.ch, { label: 'Undo', run: () => { subs.subscribe(v); render(); app.refreshChrome(); } });
   } else {
-    subs.subscribe(v);
+    subs.subscribe(v); v.subbed = true;
     toast('Subscribed to ' + v.ch);
     subs.refresh(1).then(() => app.refreshChrome());
   }

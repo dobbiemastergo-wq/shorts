@@ -4,8 +4,11 @@
      weighted and summed (TikTok "Algo 101", YouTube multitask ranking, Kuaishou skip modelling).
    - Duration-debiased watch labels: a watch ratio is judged against how you usually watch
      videos of that length (Kuaishou D2Q quantiles), so short clips are not favoured just for being short.
-   - Real-time online learning after every swipe (ByteDance Monolith): sparse logistic heads with
-     per-feature adaptive learning rates.
+   - Real-time online learning after every swipe (ByteDance Monolith) with Bayesian credit assignment
+     (Microsoft AdPredictor; Google FTRL per-coordinate rates): every topic word and channel keeps how sure the
+     engine is about it, and a surprise is blamed on what it is least sure about. A creator you keep skipping
+     absorbs the blame, not the topic you have watched hundreds of times, and once the creator explains the
+     skips they stop touching the topic at all ("explaining away"; Google's 2023 work on negative feedback).
    - Short-term session interest + fatigue/diversity penalties (Kuaishou FRec, YouTube DPP diversity).
    - Exploration: uncertainty bonus on unfamiliar topics/channels, more of it when you keep skipping,
      and Thompson sampling over candidate sources (Chapelle & Li; Google "value of exploration").
@@ -18,7 +21,7 @@ const PRIOR = { e: 0, s: -0.6, l: -1.6 };
 const VALUE = { e: 1.0, l: 1.0, s: -1.2 };
 const MAXF = 4000;
 // tunable settings (tuned in simulation)
-const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, lr: 0.6, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nCap: 30, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5, crowd: 0.2, rcMul: 1, dcMul: 1.2, fresh: 0.2, evLost: 15, evGap: 0.5, evQuota: 0.6, qDiv: 3 };
+const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5, crowd: 0.2, rcMul: 1, dcMul: 1.2, fresh: 0.2, evLost: 15, evGap: 0.5, evQuota: 0.6, qDiv: 3, lr2: 0.7, vk: 0.5, vCap: 200, thinS: 0.5 };
 const sig = z => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
@@ -35,6 +38,11 @@ const popB = n => clamp(Math.floor(Math.log10((n || 0) + 1)), 0, 9);
 const ageB = ms => { if (!ms) return 'x'; const d = (Date.now() - ms) / 864e5; return d < 2 ? 0 : d < 7 ? 1 : d < 30 ? 2 : d < 180 ? 3 : 4; };
 const likeB = (l, n) => { if (l == null || !n) return 'x'; const r = l / n; return r < .01 ? 0 : r < .02 ? 1 : r < .04 ? 2 : r < .08 ? 3 : 4; };
 const srcType = v => v.srcType || (v.src === 'trending' ? 'tr' : 'q');
+/* prior uncertainty per kind of feature: channels are the most specific explanation, so they start the least sure */
+const V0 = k => k === 'b' ? 0.05 : k[0] === 'c' ? 1.5 : k[0] === 'w' ? 1 : 0.3;
+/* current uncertainty of a feature: shrinks with the evidence behind it (per-coordinate rates, as in FTRL /
+   AdPredictor). Capped, so even a long-held interest can still change, just more slowly. */
+const vOf = (S, k) => V0(k) / Math.sqrt(1 + P.vk * Math.min(S.n[k] || 0, P.vCap));
 
 function init(S) {
   if (!S.m || !S.m.e) {
@@ -70,7 +78,7 @@ function predict(S, v) {
   for (const h of HEADS) { let z = PRIOR[h]; const m = S.m[h]; for (const [k, x] of f) z += (m[k] || 0) * x; o[h] = sig(z); }
   // uncertainty: how little we know about this video's topics and channel
   let u = 0, c = 0;
-  for (const [k] of f) if (k[0] === 'w' || k[0] === 'c') { u += 1 / Math.sqrt(1 + (S.n[k] || 0)); c++; }
+  for (const [k] of f) if (k[0] === 'w' || k[0] === 'c') { u += Math.sqrt(vOf(S, k) / V0(k)); c++; }
   o.unc = c ? u / c : 1;
   o.value = VALUE.e * o.e + VALUE.l * o.l + VALUE.s * o.s;
   return o;
@@ -113,7 +121,8 @@ function fatigue(sess, v) {
   sess.recent.slice(-8).reverse().forEach((r, i) => {
     // interest-aware: repeating something you just enjoyed costs little, repeating what you skipped costs a lot
     const w = Math.pow(0.8, i) * (r.adv == null ? 0.7 : r.adv > 0.3 ? P.enjoyFat : r.adv < 0 ? 1 : 0.6);
-    f += P.jac * w * jacc(v.t.slice(0, 10), r.t.slice(0, 10));
+    // after a skip that was the channel's fault, similar topics are not tiring
+    f += P.jac * w * (r.adv < 0 ? 0.3 + 0.7 * (r.tb ?? 1) : 1) * jacc(v.t.slice(0, 10), r.t.slice(0, 10));
     if (r.cid === v.cid && i < 5) f += P.chFat * w;
     if (r.srcKey && r.srcKey === v.srcKey && i < 3) f += 0.35;
   });
@@ -162,26 +171,44 @@ function labels(S, v, o) {
     q = 0.5 * ((lt + 0.5 * eq + 0.5) / (hist.length + 1)) + 0.5 * abs;
   } else q = abs;
   if (!o.repeat) { hist.push(+wr.toFixed(3)); if (hist.length > 60) hist.shift(); S.dq[b] = hist; }
-  const skip = o.nope || ((o.played || 0) < 3 && wr < 0.5) || (o.dwell || 9) < 1.2 ? 1 : 0;
+  // satisfaction, not just watch time (YouTube's multitask ranking): liking, saving, sharing or subscribing all
+  // count as loving it; opening the comments is a milder sign. Doing any of those is never a skip.
+  const acted = o.liked || o.saved || o.shared || o.subbed;
+  const skip = !o.nope && (acted || o.engaged) ? 0 : o.nope || ((o.played || 0) < 3 && wr < 0.5) || (o.dwell || 9) < 1.2 ? 1 : 0;
   const complete = wr >= 0.95, loop = (o.loops || 0) >= 1;
-  const love = o.nope ? 0 : o.liked ? 1 : loop ? 0.8 : complete ? 0.45 : 0;
+  const love = o.nope ? 0 : acted ? 1 : Math.max(loop ? 0.8 : complete ? 0.45 : 0, o.engaged ? 0.3 : 0);
   if (o.nope) q = 0; else if (skip) q = Math.min(q, 0.15);
   const adv = clamp((q - 0.5) * 2 + love * 1.5 - skip - (o.nope ? 4 : 0), -4, 4);
   return { q, skip, love, adv, wr };
+}
+
+/* How a surprise is shared out between this Short's topic words and its channel: in proportion to how unsure the
+   engine is about each (the Kalman / AdPredictor rule). Returns factors around 1 = "equal share". */
+function blame(S, v) {
+  const f = features(v).filter(([k]) => k[0] === 'w' || k[0] === 'c');
+  if (!f.length) return { t: {}, c: 1, ch: 0 };
+  let tot = 0; for (const [k, x] of f) tot += vOf(S, k) * x * x;
+  const n = f.length, t = {};
+  for (const [k, x] of f) if (k[0] === 'w') t[k.slice(2)] = Math.min(2, n * vOf(S, k) * x * x / tot);
+  const ck = 'c:' + v.cid, chShare = v.cid ? vOf(S, ck) / tot : 0;
+  return { t, c: Math.min(3, n * chShare), ch: chShare };
 }
 
 function update(S, v, o, sess) {
   const L = labels(S, v, o);
   const weight = (o.repeat ? 0.3 : 1) * (o.nope ? 3 : 1);
   const f = features(v), y = { e: L.q, s: L.skip, l: L.love };
+  const B = blame(S, v);
+  // Bayesian logistic step per head: each weight moves in proportion to its own uncertainty
+  let S2 = 0; for (const [k, x] of f) S2 += vOf(S, k) * x * x;
   for (const h of HEADS) {
     const m = S.m[h]; let z = PRIOR[h];
     for (const [k, x] of f) z += (m[k] || 0) * x;
-    const g = (sig(z) - y[h]) * weight;
+    const p = sig(z), c = p * (1 - p);
+    const g = (p - y[h]) * weight * P.lr2 / (1 + S2 * c * weight);
     for (const [k, x] of f) {
-      const lr = P.lr / Math.sqrt(1 + Math.min(S.n[k] || 0, P.nCap) * 0.5);
       const l2 = k[0] === 'w' || k[0] === 'c' || k === 'b' ? 1e-4 : P.l2m;
-      m[k] = clamp((m[k] || 0) * (1 - l2) - lr * g * x, -5, 5);
+      m[k] = clamp((m[k] || 0) * (1 - l2) - vOf(S, k) * x * g, -5, 5);
     }
   }
   for (const [k] of f) S.n[k] = (S.n[k] || 0) + (o.repeat ? 0.3 : 1);
@@ -190,13 +217,20 @@ function update(S, v, o, sess) {
     if (P.wDecay > 0) { const d = Math.pow(1 - P.wDecay, 10); for (const h of HEADS) { const m = S.m[h]; for (const k in m) if (k !== 'b') m[k] *= d; } }
   }
 
+  // Skips are shared out by blame (mostly the channel when it is the less known part); good watches reinforce
+  // everything in the Short. (Discounting skips the model already expected was tried: it slowed adapting.)
+  const neg = L.adv < 0;
+  const a = L.adv * (o.repeat ? 0.3 : 1);
+  const k = 1 / Math.sqrt(v.t.length + 1);
+  const tf = t => neg ? (B.t[t] ?? 1) : 1, cf = neg ? B.c : 1;
+  L.chBlame = neg ? B.ch : 0;
+
   // retrieval profile: which topics/channels to go and search for
-  const a = L.adv * (o.repeat ? 0.3 : 1), k = 1 / Math.sqrt(v.t.length + 1);
   for (const t in S.w) { S.w[t] *= 0.998; if (Math.abs(S.w[t]) < 0.02) delete S.w[t]; }
-  for (const t of v.t) S.w[t] = clamp((S.w[t] || 0) + 0.3 * a * k * 1.4, -6, 6);
-  if (v.cid) S.ch[v.cid] = clamp((S.ch[v.cid] || 0) * 0.99 + 0.25 * a, -6, 6);
-  if (v.cat) S.cats[v.cat] = clamp((S.cats[v.cat] || 0) * 0.995 + 0.05 * a, -4, 4);
-  if (v.srcKey) S.q[v.srcKey] = clamp((S.q[v.srcKey] || 0) + 0.1 * a, -3, 3);
+  for (const t of v.t) S.w[t] = clamp((S.w[t] || 0) + 0.3 * a * k * 1.4 * tf(t), -6, 6);
+  if (v.cid) S.ch[v.cid] = clamp((S.ch[v.cid] || 0) * 0.99 + 0.25 * a * cf, -6, 6);
+  if (v.cat) S.cats[v.cat] = clamp((S.cats[v.cat] || 0) * 0.995 + 0.05 * a * (neg ? 1 - B.ch : 1), -4, 4);
+  if (v.srcKey) S.q[v.srcKey] = clamp((S.q[v.srcKey] || 0) + 0.1 * a * (neg ? 1 - B.ch : 1), -3, 3);
   const w = Object.keys(S.w); if (w.length > 600) { w.sort((x, y) => Math.abs(S.w[x]) - Math.abs(S.w[y])); w.slice(0, w.length - 600).forEach(x => delete S.w[x]); }
 
   // which candidate source is paying off (Beta posterior, slowly forgetting)
@@ -206,14 +240,14 @@ function update(S, v, o, sess) {
     sb.a = sb.a * 0.99 + win; sb.b = sb.b * 0.99 + (1 - win);
   }
 
-  // session: fast-moving interest, fades within ~5 videos
+  // session: fast-moving interest, fades within ~5 videos (a skip mostly marks the channel, not the topic)
   if (sess) {
     for (const t in sess.t) sess.t[t] *= P.sDecay;
     for (const c in sess.c) sess.c[c] *= P.sDecay;
-    for (const t of v.t) sess.t[t] = (sess.t[t] || 0) + L.adv * k;
-    if (v.cid) sess.c[v.cid] = (sess.c[v.cid] || 0) + L.adv * 0.6;
+    for (const t of v.t) sess.t[t] = (sess.t[t] || 0) + L.adv * k * tf(t);
+    if (v.cid) sess.c[v.cid] = (sess.c[v.cid] || 0) + L.adv * 0.6 * cf;
     sess.skips = L.skip ? sess.skips + 1 : 0;
-    for (const r of sess.recent) if (r.id === v.id) r.adv = L.adv;
+    for (const r of sess.recent) if (r.id === v.id) { r.adv = L.adv; r.tb = neg ? 1 - B.ch : 1; }
     sess.n++;
   }
   if (++S.upd % 50 === 0) prune(S);
@@ -272,9 +306,28 @@ function sharpen(S) {
   }
 }
 
+/* One-time repair for profiles where skipping one creator dragged a whole topic down (before blame sharing):
+   topics that clearly run through what you watched fully, liked or saved get their pull back. */
+function repair(S, items) {
+  if (!items.length) return [];
+  const df = {};
+  for (const x of items) for (const t of new Set(terms({ title: x.title || '', tags: [] }))) df[t] = (df[t] || 0) + 1;
+  const ent = Object.entries(df).filter(([t, n]) => n >= 3 && n >= 0.03 * items.length && !(S.dropped || {})[t]).sort((a, b) => b[1] - a[1]).slice(0, 40);
+  if (!ent.length) return [];
+  const top = ent[0][1], fixed = [];
+  for (const [t, n] of ent) {
+    const target = 4 * Math.sqrt(n / top), k = 'w:' + t;
+    if ((S.w[t] || 0) < 0.6 * target) { S.w[t] = 0.6 * target; fixed.push(t); }
+    if ((S.m.e[k] || 0) < 0) S.m.e[k] = clamp(0.1 * target, 0, 1);
+    if ((S.m.l[k] || 0) < 0) S.m.l[k] = 0;
+    if ((S.m.s[k] || 0) > 0) S.m.s[k] = 0;
+  }
+  return fixed;
+}
+
 /* ----- explicit edits from the menu ----- */
-function dropTopic(S, t) { S.w[t] = -3; S.m.e['w:' + t] = -3; S.m.l['w:' + t] = -2; S.m.s['w:' + t] = 2; S.n['w:' + t] = 20; }
-function block(S, cid) { S.m.e['c:' + cid] = -5; S.m.s['c:' + cid] = 5; S.ch[cid] = -6; }
+function dropTopic(S, t) { S.w[t] = -3; S.m.e['w:' + t] = -3; S.m.l['w:' + t] = -2; S.m.s['w:' + t] = 2; S.n['w:' + t] = 20; (S.dropped = S.dropped || {})[t] = 1; }
+function block(S, cid) { S.m.e['c:' + cid] = -5; S.m.s['c:' + cid] = 5; S.ch[cid] = -6; S.n['c:' + cid] = Math.max(S.n['c:' + cid] || 0, 20); }
 
 /* ----- candidate generation planner ----- */
 function gamma(k, rnd) { // Marsaglia–Tsang, k>0
@@ -351,5 +404,15 @@ function evict(pool, won, quotaFrac = 0) {
   return n;
 }
 
-const Algo = { P, betaS, evict, buildContext, sharpen, crowd, recency, terms, seedFromProfile, profile, init, features, predict, rank, update, labels, newSession, note, plan, dropTopic, block, durB, prune, bored };
+/* After a skip: thin out the source that found it, and drop most of that channel's queued Shorts when the skip was
+   the channel's fault (tuned in simulation: thinning the source as well adapts fastest when a taste really changes). */
+function thin(pool, v, L, rnd = Math.random) {
+  const cb = L.chBlame || 0;
+  for (let i = pool.length - 1; i >= 0; i--) {
+    const x = pool[i];
+    if (x.keep) continue;
+    if (v.cid && x.cid === v.cid ? rnd() < 0.4 + 0.5 * cb : x.srcKey && x.srcKey === v.srcKey && rnd() < P.thinS) pool.splice(i, 1);
+  }
+}
+const Algo = { P, thin, repair, betaS, evict, buildContext, sharpen, crowd, recency, terms, seedFromProfile, profile, init, features, predict, rank, update, labels, newSession, note, plan, dropTopic, block, durB, prune, bored };
 export default Algo;

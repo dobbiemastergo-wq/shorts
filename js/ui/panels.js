@@ -152,6 +152,7 @@ const cRow = c => `<li><img alt="" loading="lazy" referrerpolicy="no-referrer" s
   <small class="cl">${ICON.heart}${c.l ? compact(c.l) : ''}${c.r ? ` · ${c.r} repl${c.r === 1 ? 'y' : 'ies'}` : ''}</small></div></li>`;
 export async function openComments(v) {
   if (!v) return;
+  v.engaged = true;                              // reading the comments is a sign of interest
   app.closeChannel && app.closeChannel();
   commentsFor = v.id;
   cdrawer.hidden = false; requestAnimationFrame(() => cdrawer.classList.add('show')); document.body.classList.add('cmt');

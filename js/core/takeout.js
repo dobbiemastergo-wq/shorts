@@ -101,9 +101,9 @@ function learnSearches(text) {
   const top = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n);
   const t0 = top(term, 1)[0], p0 = top(phrase, 1)[0];
   // searches say what you look things up for, not what you like to scroll: only a light hint, never more than your watching
-  for (const [k, v] of top(term, 60)) if ((S.w[k] ?? 0) > -1) S.w[k] = Math.max(S.w[k] || 0, 1.2 * Math.sqrt(v / t0[1]));
+  for (const [k, v] of top(term, 60)) if (!(S.dropped || {})[k]) S.w[k] = Math.max(S.w[k] || 0, 1.2 * Math.sqrt(v / t0[1]));
   // phrases you searched more than once become search queries of their own
-  for (const [k, v] of top(phrase, 15)) if (v >= 2 && (S.w[k] ?? 0) > -1) S.w[k] = Math.max(S.w[k] || 0, 0.8 * Math.sqrt(v / p0[1]));
+  for (const [k, v] of top(phrase, 15)) if (v >= 2 && !(S.dropped || {})[k]) S.w[k] = Math.max(S.w[k] || 0, 0.8 * Math.sqrt(v / p0[1]));
   save();
   return qs.length;
 }
@@ -137,7 +137,7 @@ async function learnHistory(text, say) {
     const top = e.length ? e[0][1] : 1;
     return e.map(([k, v]) => [k, max * Math.sqrt(v / top)]);
   };
-  for (const [k, v] of scale(term, 5, 300, 2)) S.w[k] = Math.max(S.w[k] || 0, v);
+  for (const [k, v] of scale(term, 5, 300, 2)) if (!(S.dropped || {})[k]) S.w[k] = Math.max(S.w[k] || 0, v);
   for (const [k, v] of scale(ch, 3, 200)) if (!S.blocked[k]) S.ch[k] = Math.max(S.ch[k] || 0, v);
   for (const [k, v] of scale(cat, 2, 20)) S.cats[k] = Math.max(S.cats[k] || 0, v);
   S.seeds = [...new Set([...S.seeds, ...scale(term, 5, 12, 3).map(x => x[0])])].slice(-30);

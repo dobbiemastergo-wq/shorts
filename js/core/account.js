@@ -116,7 +116,7 @@ export async function importAccount(say = () => {}) {
     return e.map(([k, v]) => [k, max * Math.sqrt(v / top)]);
   };
   if (liked.length) {
-    for (const [k, v] of scale(term, 4, 250, liked.length > 20 ? 2 : 1)) if ((S.w[k] ?? 0) > -1) S.w[k] = Math.max(S.w[k] || 0, v);
+    for (const [k, v] of scale(term, 4, 250, liked.length > 20 ? 2 : 1)) if (!(S.dropped || {})[k]) S.w[k] = Math.max(S.w[k] || 0, v);
     for (const [k, v] of scale(ch, 3, 200)) if (!S.blocked[k]) S.ch[k] = Math.max(S.ch[k] || 0, v);
     for (const [k, v] of scale(cat, 2, 20)) S.cats[k] = Math.max(S.cats[k] || 0, v);
     S.seeds = [...new Set([...S.seeds, ...scale(term, 5, 10, 2).map(x => x[0])])].slice(-30);

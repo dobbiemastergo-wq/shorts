@@ -112,6 +112,7 @@ chdrawer.querySelectorAll('[data-chclose]').forEach(b => b.onclick = closeChanne
 export function toggleSave(v) {
   if (!v) return;
   const on = toggleSaved(v);
+  v.saved = on;                                 // saving counts as loving it, like a like
   toast(on ? 'Saved for later' : 'Removed from saved', on ? { label: 'View', run: () => app.open('liked', 'saved') } : undefined);
 }
 export function fullscreen() {

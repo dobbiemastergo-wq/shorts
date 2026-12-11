@@ -175,8 +175,8 @@ export function learn(v, o) {
   v.rated = true;
   save(); persist();
   if (L.skip && !(feed.steer && steered(v))) {
-    // thin out the queue from the source that just missed, and re-pick the preloaded one if it is similar
-    if (v.srcKey) for (let i = pool.length - 1; i >= 0; i--) if (pool[i].srcKey === v.srcKey && Math.random() < 0.4) pool.splice(i, 1);
+    // thin out the queue where the blame lies (the source that found it, and the channel if it was the channel's fault)
+    Algo.thin(pool, v, L);
     // keep the already-loaded next Short (instant swipe) unless it's from the very channel you just skipped
     if (reserved && reserved.cid === v.cid) dropReserved();
   }
