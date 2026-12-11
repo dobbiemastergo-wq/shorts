@@ -340,7 +340,9 @@ const pool=[];let fetching=false;const sess=Algo.newSession();
 window.__shortsDebug=()=>({S,pool,sess,hist});
 const lang=(navigator.language||'en').split('-')[0];
 const has=id=>S.seen.includes(id)||pool.some(v=>v.id===id)||hist.some(v=>v.id===id);
-const needMore=()=>pool.length<35||new Set(pool.map(v=>v.srcKey)).size<4;
+// refill when the queue runs low, or when it is mid-sized but all from one or two sources
+const needMore=()=>pool.length<25||(pool.length<60&&new Set(pool.map(v=>v.srcKey)).size<3);
+let lastFetch=0;
 async function fetchPlan(p){
   if(p.type==='ch'){
     S.chf[p.cid]=Date.now();
@@ -364,9 +366,11 @@ async function fetchPlan(p){
   return{ids:j.items.map(x=>x.id.videoId).filter(Boolean),key:tk};
 }
 async function refill(){
-  if(fetching)return;fetching=true;
+  if(fetching)return;
+  if(pool.length>=10&&Date.now()-lastFetch<8000)return;   // don't burn quota on every swipe
+  fetching=true;lastFetch=Date.now();
   try{
-    for(let tries=0;tries<3&&needMore();tries++){
+    for(let tries=0,max=pool.length<10?3:1;tries<max&&needMore();tries++){
       const used=S.quota.day===today()?S.quota.used:0;
       const p=Algo.plan(S,{quotaUsed:used,bored:Algo.bored(sess),blocked:S.blocked,chips:CHIPS});
       const r=await fetchPlan(p);
