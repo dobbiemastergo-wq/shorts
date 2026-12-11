@@ -125,7 +125,7 @@ export async function channelShorts(cid) {
 }
 /** Search Shorts (100 units a page). Returns { items, next }. */
 export async function searchShorts(q, pageToken = '') {
-  const p = { part: 'id', type: 'video', videoDuration: 'short', videoEmbeddable: 'true', maxResults: 30, q: q + ' #shorts', safeSearch: S.set.safe || 'moderate' };
+  const p = { part: 'id', type: 'video', videoDuration: 'short', videoEmbeddable: 'true', maxResults: 50, q: q + ' #shorts', safeSearch: S.set.safe || 'moderate' };
   const l = lang(); if (l) p.relevanceLanguage = l;
   if (pageToken) p.pageToken = pageToken;
   const j = await api('search', p, 100);
@@ -203,12 +203,12 @@ export async function fetchPlan(p) {
     catch (e) { if (/quota|key/i.test(e.message) || !p.cat) throw e; delete q.videoCategoryId; j = await api('videos', q, 1); }
     return { ids: j.items.map(x => x.id), key: 'tr' };
   }
-  const q = { part: 'id', type: 'video', videoDuration: 'short', videoEmbeddable: 'true', maxResults: 20, q: p.q + ' #shorts', safeSearch: S.set.safe || 'moderate' };
+  const q = { part: 'id', type: 'video', videoDuration: 'short', videoEmbeddable: 'true', maxResults: 50, q: p.q + ' #shorts', safeSearch: S.set.safe || 'moderate' };
   const l = lang(); if (l) q.relevanceLanguage = l;
   let tk = p.type + ':' + p.q;
   if (p.type === 'fresh') { q.order = 'date'; q.publishedAfter = new Date(Date.now() - 14 * 864e5).toISOString(); }
   // sometimes: the most-watched Shorts of the past year on this topic, i.e. what the crowd that likes it watched most
-  else if (p.type === 'q' && Math.random() < 0.25) { q.order = 'viewCount'; q.publishedAfter = new Date(Date.now() - 365 * 864e5).toISOString(); tk = 'pop:' + p.q; }
+  else if (p.type === 'q' && (p.cont ? p.cont.startsWith('pop:') : Math.random() < 0.25)) { q.order = 'viewCount'; q.publishedAfter = new Date(Date.now() - 365 * 864e5).toISOString(); tk = 'pop:' + p.q; }
   if (S.tok[tk]) q.pageToken = S.tok[tk];
   if (searchCooling()) { const err = new Error('searchCooling'); throw err; }
   // space searches out a little so a burst of swipes doesn't trip YouTube's rate limit

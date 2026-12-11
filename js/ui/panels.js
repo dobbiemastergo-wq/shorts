@@ -356,7 +356,7 @@ function settings() {
   <p class="phint" id="sSyncMsg"></p>
 
   <h3>Your YouTube account</h3>
-  ${S.yt ? `<p class="phint">Learned from ${S.yt.subs} subscriptions (recent ones count most) and ${S.yt.likes} liked videos, ${ago(S.yt.at)}. Drift finds new creators starting from these, so it barely needs search.</p>`
+  ${S.yt ? `<p class="phint">Learned from ${S.yt.subs} subscriptions (recent ones count most), ${S.yt.likes} liked videos${S.yt.dislikes ? ` and ${S.yt.dislikes} dislikes` : ''}, ${ago(S.yt.at)}. Drift finds new creators starting from these, so it barely needs search.</p>`
     : `<p class="phint">Sign in with Google so Drift starts from your real subscriptions and liked videos (read-only; Drift can’t change anything in your account).</p>`}
   ${looksLikeClientId(S.set.oauthId) ? `<div class="row"><button class="btn" id="sAcc">${S.yt ? 'Update from YouTube' : 'Sign in with Google'}</button><button class="btn" id="sAccId">Change client ID</button>${S.yt ? '<button class="btn danger" id="sAccOff">Forget</button>' : ''}</div>` : ''}
   <details class="how" id="sAccHow" ${looksLikeClientId(S.set.oauthId) ? '' : 'open'}><summary>One-time setup (about 5 minutes)</summary>

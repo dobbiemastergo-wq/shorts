@@ -78,6 +78,9 @@ export async function importAccount(say = () => {}) {
   let liked = [];
   try { liked = await pages('videos', { part: 'snippet,contentDetails', myRating: 'like' }, 10, say, 'liked videos'); }
   catch (e) { if (!/expired|turned on/.test(e.message)) console.warn(e); else throw e; }
+  let disliked = [];
+  try { disliked = await pages('videos', { part: 'snippet,contentDetails', myRating: 'dislike' }, 4, say, 'disliked videos'); }
+  catch (e) { if (/expired/.test(e.message)) throw e; console.warn(e); }
 
   // subscriptions: channels you chose to follow. Recent ones say much more about your taste now than ones
   // from years ago: weight falls from 2.4 (just subscribed) to about 1.1 after a year and 0.6 for very old ones.
@@ -119,8 +122,25 @@ export async function importAccount(say = () => {}) {
     S.seeds = [...new Set([...S.seeds, ...scale(term, 5, 10, 2).map(x => x[0])])].slice(-30);
     Algo.buildContext(S, termDocs);
   }
+  // disliked videos: things to avoid. Only words that show up in what you dislike far more than in what you
+  // like turn negative, so one disliked Minecraft video doesn't turn you off Minecraft
+  if (disliked.length) {
+    const bad = {}, badCh = {};
+    for (const it of disliked) {
+      for (const t of Algo.terms({ title: it.snippet.title, tags: it.snippet.tags || [] })) bad[t] = (bad[t] || 0) + 1;
+      badCh[it.snippet.channelId] = (badCh[it.snippet.channelId] || 0) + 1;
+      if (!S.seen.includes(it.id)) S.seen.push(it.id);
+    }
+    const likeN = Math.max(1, liked.length), badN = disliked.length;
+    for (const [t, n] of Object.entries(bad)) {
+      if (n < 2 && badN > 3) continue;
+      const lr = (term[t] || 0) / likeN, br = n / badN;
+      if (br > 3 * lr + 0.05) S.w[t] = Math.min(S.w[t] ?? 0, -Math.min(2, 0.5 + 1.5 * br));
+    }
+    for (const [c, n] of Object.entries(badCh)) if (!(ch[c] > 0) && !(S.ytSubs[c])) S.ch[c] = Math.min(S.ch[c] ?? 0, -Math.min(3, 1 + n));
+  }
   Algo.seedFromProfile(S, 0.35);
-  S.yt = { at: Date.now(), subs: Object.keys(S.ytSubs).length, likes: liked.length, shorts };
+  S.yt = { at: Date.now(), subs: Object.keys(S.ytSubs).length, likes: liked.length, dislikes: disliked.length, shorts };
   save();
   return S.yt;
 }

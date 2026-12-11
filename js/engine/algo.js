@@ -313,6 +313,12 @@ function plan(S, ctx, rnd = Math.random) {
   if (best === 'ch' || best === 'rc') { const c = softPick(chans, 1.5, rnd); return { type: best, cid: c }; }
   if (best === 'tr') { const cats = Object.entries(S.cats).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]); return { type: 'tr', cat: cats.length && rnd() < 0.7 ? softPick(cats, 1, rnd) : '' }; }
   if (best === 'x') return { type: 'x', q: exploreQuery(S, ctx, rnd) };
+  // searches are capped per day: often carry on with a search that paid off (its next page) instead of a new one
+  if (best === 'q' && rnd() < 0.4) {
+    const good = Object.entries(S.q || {}).filter(([k, v]) => v > 0.15 && /^(q|pop):/.test(k) && S.tok && S.tok[k]).sort((a, b) => b[1] - a[1]).slice(0, 8);
+    const k = softPick(good.map(([k, v]) => [k, v * 3]), 1, rnd);
+    if (k) return { type: 'q', q: k.slice(k.indexOf(':') + 1), cont: k };
+  }
   const ws = Object.entries(S.w).filter(([, v]) => v > 0.3).sort((a, b) => b[1] - a[1]);
   // temperature relative to your strongest interest: big profiles (e.g. from a history import) still favour the top
   const qt = ws.length ? clamp(ws[0][1] / P.qDiv, 0.8, P.temp) : P.temp;
