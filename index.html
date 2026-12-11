@@ -131,6 +131,7 @@ const STOP=new Set('the a an and or of to in on for with is are was it this that
 let S;
 const fresh=()=>({key:'',w:{},ch:{},blocked:{},seen:[],tok:{},q:{},quota:{day:'',used:0},sound:false,seeds:[],cats:{}});
 try{S=Object.assign(fresh(),JSON.parse(localStorage.getItem(SKEY)||'{}'))}catch(e){S=fresh()}
+if(!S.v2){for(const k in S.w)S.w[k]=Math.max(-6,Math.min(6,S.w[k]*0.5));for(const k in S.q)S.q[k]*=0.5;S.v2=1}
 const save=()=>{try{S.seen=S.seen.slice(-4000);localStorage.setItem(SKEY,JSON.stringify(S))}catch(e){}};
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()};
 const spend=n=>{if(S.quota.day!==today())S.quota={day:today(),used:0};S.quota.used+=n;save()};
@@ -167,19 +168,20 @@ function pickTerm(){
   const e=Object.entries(S.w).filter(([k,v])=>v>0.3);
   if(!e.length)return S.seeds[Math.floor(Math.random()*S.seeds.length)]||'funny';
   e.sort((a,b)=>b[1]-a[1]);const top=e.slice(0,40);
-  const ex=top.map(([k,v])=>Math.exp(Math.min(v,8)/1.6)+(S.q[k]||0));
+  const ex=top.map(([k,v])=>Math.exp(Math.min(v,5)/2.5)*Math.exp(Math.max(-1,Math.min(1,(S.q[k]||0)/3))));
   let r=Math.random()*ex.reduce((a,b)=>a+b,0);
   for(let i=0;i<top.length;i++){r-=ex[i];if(r<=0)return top[i][0]}
   return top[0][0];
 }
 function makeQuery(){
   const r=Math.random();
-  if(r<0.12&&S.seeds.length)return S.seeds[Math.floor(Math.random()*S.seeds.length)];
-  if(r<0.18)return CHIPS[Math.floor(Math.random()*CHIPS.length)];
+  if(r<0.2&&S.seeds.length)return S.seeds[Math.floor(Math.random()*S.seeds.length)];
+  if(r<0.3)return CHIPS[Math.floor(Math.random()*CHIPS.length)];
   let a=pickTerm();
   if(Math.random()<0.3){const b=pickTerm();if(b!==a&&!a.includes(b))a+=' '+b}
   return a;
 }
+const needMore=()=>pool.length<8||new Set(pool.map(v=>v.src)).size<3;
 async function refill(){
   if(fetching)return;fetching=true;
   try{
@@ -192,7 +194,7 @@ async function refill(){
         try{const j=await api('videos',p,1);found=found.concat(await details(j.items.map(x=>x.id).filter(id=>!has(id)),'trending'))}catch(e){if(/quota|key/i.test(e.message))throw e}
       }else{
         const q=makeQuery();
-        const p={part:'id',type:'video',videoDuration:'short',videoEmbeddable:'true',maxResults:25,q:q+' #shorts',safeSearch:'moderate'};
+        const p={part:'id',type:'video',videoDuration:'short',videoEmbeddable:'true',maxResults:15,q:q+' #shorts',safeSearch:'moderate'};
         if(S.tok[q])p.pageToken=S.tok[q];
         const j=await api('search',p,100);
         S.tok[q]=j.nextPageToken||'';
@@ -214,7 +216,9 @@ function score(v){
   for(const t of v.t){const w=S.w[t]||0;s+=w;if(w>0.4)m.push([t,w])}
   s=s/Math.sqrt(v.t.length+1);
   s+=1.4*(S.ch[v.cid]||0)+0.5*(S.cats[v.cat]||0)+0.12*Math.log10(v.views+10)+0.3*(S.q[v.src]||0);
-  const recent=hist.slice(-6).map(h=>h.cid);if(recent.includes(v.cid))s-=2;
+  const recent=hist.slice(-6);if(recent.some(h=>h.cid===v.cid))s-=2;
+  const lastSrc=hist.slice(-4).filter(h=>h.src===v.src).length;s-=lastSrc*1.1;
+  const lastTerms=new Set(hist.slice(-3).flatMap(h=>h.t.slice(0,6)));s-=0.35*v.t.slice(0,6).filter(t=>lastTerms.has(t)).length;
   m.sort((a,b)=>b[1]-a[1]);v.why=m.slice(0,3).map(x=>x[0]);
   return s+(Math.random()-0.5)*1.2;
 }
@@ -227,7 +231,7 @@ function learn(v,r){
   r=Math.max(-4,Math.min(4,r));
   const lr=0.35,k=1/Math.sqrt(v.t.length+1);
   for(const key in S.w){S.w[key]*=0.997;if(Math.abs(S.w[key])<0.02)delete S.w[key]}
-  for(const t of v.t)S.w[t]=(S.w[t]||0)+lr*r*k*2;
+  for(const t of v.t)S.w[t]=Math.max(-6,Math.min(6,(S.w[t]||0)+lr*r*k*1.4));
   S.ch[v.cid]=(S.ch[v.cid]||0)*0.98+lr*r*0.6;
   S.cats[v.cat]=(S.cats[v.cat]||0)*0.99+lr*r*0.15;
   if(v.src)S.q[v.src]=Math.max(-3,Math.min(3,(S.q[v.src]||0)+lr*r*0.3));
@@ -249,17 +253,19 @@ function leave(){
   const watched=loops*d+t,frac=watched/d,secs=(Date.now()-shownAt)/1000;
   let r;
   if(cur.nope)r=-4;
-  else if(secs<2&&frac<0.2)r=-1.2;
-  else r=(Math.min(frac,1)-0.45)*2.2+Math.min(loops,3)*0.8;
+  else if(secs<3&&frac<0.5)r=-1.5;
+  else if(frac<0.4&&loops===0)r=-1+frac*1.5;      // bailed early: mild dislike
+  else r=(Math.min(frac,1)-0.5)*2+Math.min(loops,3)*0.7;
   if(cur.liked)r+=2.2;
   if(cur.rated)r*=0.4; // repeat visits count less
   learn(cur,r);cur.rated=true;
+  if(r<0&&cur.src){for(let i=pool.length-1;i>=0;i--)if(pool[i].src===cur.src&&Math.random()<0.6)pool.splice(i,1)}
 }
 async function show(i){
   if(i<0)return;
   leave();
   while(i>=hist.length){
-    if(pool.length<6)refill();
+    if(needMore())refill();
     let v=next();
     if(!v){status('Finding Shorts for you…');await refill();v=next();if(!v){status('Nothing came back. Check your API key or try again later.');return}}
     hist.push(v);S.seen.push(v.id);
@@ -274,7 +280,7 @@ async function show(i){
   $('bLike').classList.toggle('on',!!cur.liked);
   P.loadVideoById(cur.id);
   if(S.sound){P.unMute();P.setVolume(100)}else P.mute();
-  if(pool.length<6)refill();
+  if(needMore())refill();
 }
 let fails=0;
 function onState(e){
