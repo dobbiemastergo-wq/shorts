@@ -1,6 +1,6 @@
 // YouTube Data API v3: lookups and the candidate sources the engine can ask for.
 import Algo from '../engine/algo.js';
-import { S, spend, quotaOut, quotaDay, save } from './store.js';
+import { S, spend, quotaOut, quotaDay, save, hoursToReset } from './store.js';
 
 const API = 'https://www.googleapis.com/youtube/v3/';
 const navRegion = ((navigator.language || 'en-US').split('-')[1] || 'US').toUpperCase();
@@ -11,7 +11,9 @@ export const region = () => LANG_REGION[S.set.lang] || navRegion;
 /* YouTube sometimes limits how fast one key may search (HTTP 429 / rateLimitExceeded). Back off searches only;
    other sources (channels, trending) keep working meanwhile. */
 let searchUntil = 0, searchBackoff = 0, lastSearch = 0;
-export const searchCooling = () => Math.max(0, Math.ceil((searchUntil - Date.now()) / 1000));
+export const searchCooling = () => Math.max(0, Math.ceil((Math.max(searchUntil, S.searchOut || 0) - Date.now()) / 1000));
+/** YouTube's own words from the last refused search. */
+export let searchMsg = '';
 const RATE = /rateLimitExceeded|userRateLimitExceeded|RESOURCE_EXHAUSTED|429/i;
 
 export async function api(path, params, cost) {
@@ -27,8 +29,12 @@ export async function api(path, params, cost) {
   if (j.error) {
     const reason = (j.error.errors && j.error.errors[0] && j.error.errors[0].reason) || j.error.message || (status === 429 ? 'rateLimitExceeded' : 'error ' + status);
     if (path === 'search' && (status === 429 || RATE.test(reason))) {
+      searchMsg = j.error.message || reason;
+      // a daily search limit (YouTube may report it as a rate limit) won't clear in minutes: wait for the reset
+      const daily = /day|daily/i.test(searchMsg) || searchBackoff >= 4 * 60e3;
       searchBackoff = Math.min(15 * 60e3, searchBackoff ? searchBackoff * 2 : 60e3);
       searchUntil = Date.now() + searchBackoff;
+      if (daily) { S.searchOut = Date.now() + hoursToReset() * 36e5; save(true); }
       const err = new Error('searchCooling'); err.detail = reason; throw err;   // not a key problem: don't show it as one
     }
     if (/quotaExceeded|dailyLimitExceeded/i.test(reason)) { S.quota.out = quotaDay(); save(true); }
@@ -36,7 +42,7 @@ export async function api(path, params, cost) {
     throw err;
   }
   lastApiError = null;
-  if (path === 'search') searchBackoff = 0;
+  if (path === 'search') { searchBackoff = 0; if (S.searchOut) { S.searchOut = 0; save(true); } }
   return j;
 }
 /** The last error YouTube sent back (null after a request that worked). */
