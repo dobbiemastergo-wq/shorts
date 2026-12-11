@@ -134,11 +134,11 @@ function boost() {
       <p class="hint">In the YouTube app: Share → Copy link.</p></div>
     <div class="opt"><h3>Your YouTube history and subscriptions</h3>
       <p class="hint">The most accurate option. Download it from <a href="https://takeout.google.com" target="_blank" rel="noopener">Google Takeout</a>: Deselect all, tick YouTube, choose JSON under “Multiple formats”, and select history and subscriptions. It’s read on this device.</p>
-      <label class="btn wide file">Choose file<input id="oFile" type="file" hidden accept=".zip,.json,.html,.csv,application/zip,application/json,text/html,text/csv"></label>
+      <label class="btn wide file">Choose file<input id="oFile" type="file" hidden multiple accept=".zip,.json,.html,.csv,application/zip,application/json,text/html,text/csv"></label>
       <p class="hint" id="oFileName"></p></div>
     <p class="err" id="oErr"></p>
     <button class="btn primary wide" id="oNext">Start scrolling</button>`);
-  $('oFile').onchange = () => { const f = $('oFile').files[0]; $('oFileName').textContent = f ? f.name : ''; };
+  $('oFile').onchange = () => { const f = [...$('oFile').files]; $('oFileName').textContent = f.map(x => x.name).join(', '); };
   $('oNext').onclick = async () => {
     const b = $('oNext'); b.disabled = true; err('');
     const ids = [...new Set([...$('oLinks').value.matchAll(/(?:shorts\/|v=|youtu\.be\/|embed\/)([\w-]{11})/g)].map(m => m[1]))];
@@ -149,8 +149,8 @@ function boost() {
         for (const v of vs) { Algo.update(S, v, { played: v.dur * 2, dur: v.dur, loops: 1, liked: true, dwell: 99 }); S.seen.push(v.id); }
         Algo.seedFromProfile(S, 0.35);
       }
-      const f = $('oFile').files[0];
-      if (f) await importHistory(f, t => b.textContent = t);
+      const f = $('oFile').files;
+      if (f.length) await importHistory(f, t => b.textContent = t);
       save(); finish();
     } catch (e) { err(e.message); b.disabled = false; b.textContent = 'Start scrolling'; }
   };

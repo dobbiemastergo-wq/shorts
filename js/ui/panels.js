@@ -346,8 +346,8 @@ function settings() {
   <p class="phint" id="sSyncMsg"></p>
 
   <h3>Teach it faster</h3>
-  <p class="phint">Import your YouTube watch history and subscriptions from Google Takeout (the .zip, or a file inside it). It’s read on this device.</p>
-  <div class="row"><button class="btn" id="sHist">Import watch history</button><input type="file" id="sFile" hidden accept=".zip,.json,.html,.csv,application/zip,application/json,text/html,text/csv"></div>
+  <p class="phint">Import your YouTube watch history, search history and subscriptions from Google Takeout. Pick the .zip (if Takeout gave you several, select them all) or the files inside it. It’s read on this device.</p>
+  <div class="row"><button class="btn" id="sHist">Import watch history</button><input type="file" id="sFile" hidden multiple accept=".zip,.json,.html,.csv,application/zip,application/json,text/html,text/csv"></div>
   <p class="phint" id="sHistMsg"></p>
 
   <h3>YouTube API</h3>
@@ -389,7 +389,7 @@ function settings() {
   if ($('sUnsync')) $('sUnsync').onclick = () => { sync.disconnect(); settings(); };
   $('sHist').onclick = () => $('sFile').click();
   $('sFile').onchange = async () => {
-    const f = $('sFile').files[0]; if (!f) return; const m = $('sHistMsg');
+    const f = $('sFile').files; if (!f.length) return; const m = $('sHistMsg');
     try { m.textContent = (await importHistory(f, t => m.textContent = t)) + ' Your feed is updated.'; resetQueue(); app.refreshChrome(); }
     catch (err) { m.textContent = err.message; }
   };

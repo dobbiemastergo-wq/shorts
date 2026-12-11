@@ -25,36 +25,88 @@ function parseHistory(text) {
   out.forEach((x, i) => x.age = out.length > 1 ? i / (out.length - 1) : 0);   // 0 = newest
   return out;
 }
+/** Search history: the queries you typed on YouTube (newest first). Works for the JSON and HTML export in any language. */
+function parseSearches(text) {
+  const out = [], re = /search_query(?:=|\\u003d)([^"&<\s]+)/g; let m;
+  while ((m = re.exec(text))) {
+    let q; try { q = decodeURIComponent(m[1].replace(/\+/g, ' ')); } catch (e) { continue; }
+    q = q.toLowerCase().replace(/\s+/g, ' ').trim();
+    if (q && q.length < 60) out.push(q);
+  }
+  return out;
+}
 const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load the zip reader. Unzip the file and pick the watch history file instead.')); document.head.appendChild(s); });
 async function readFile(file, say) {
-  if (/\.csv$/i.test(file.name)) return { text: '', csv: await file.text() };
-  if (!/\.zip$/i.test(file.name) && !file.type.includes('zip')) return { text: await file.text(), csv: '' };
+  if (/\.csv$/i.test(file.name)) return { text: '', csv: await file.text(), search: '' };
+  if (!/\.zip$/i.test(file.name) && !file.type.includes('zip')) {
+    const t = await file.text();
+    if (/search/i.test(file.name) || (!/watch\?v=/.test(t) && /search_query/.test(t))) return { text: '', csv: '', search: t };
+    return { text: t, csv: '', search: '' };
+  }
   say('Opening zip…');
   if (!window.JSZip) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
   const zip = await window.JSZip.loadAsync(file);
   const csvF = Object.values(zip.files).find(f => !f.dir && /subscri|abonnement|abonnement|suscrip|iscrizion/i.test(f.name) && /\.csv$/i.test(f.name));
   const csv = csvF ? await csvF.async('string') : '';
-  const files = Object.values(zip.files).filter(f => !f.dir && /\.(json|html)$/i.test(f.name) && !/search|zoek|such|busca/i.test(f.name));
+  const all = Object.values(zip.files).filter(f => !f.dir);
+  const srchF = all.find(f => /\.(json|html)$/i.test(f.name) && /search|zoek|such|busca|recherche|ricerc/i.test(f.name) && /history|geschiedenis|verlauf|historial|historique|cronologia/i.test(f.name));
+  const search = srchF ? await srchF.async('string') : '';
+  const files = all.filter(f => /\.(json|html)$/i.test(f.name) && f !== srchF && !/archive_browser/i.test(f.name));
   let best = '', bestN = 0;
   for (const f of files) {
     if (!/history|geschiedenis|verlauf|historial|historique|cronologia/i.test(f.name) && files.length > 3) continue;
     const txt = await f.async('string'); const n = (txt.match(/watch\?v=/g) || []).length;
     if (n > bestN) { best = txt; bestN = n; }
   }
-  if (!bestN && !csv) throw new Error('No watch history or subscriptions found in that zip. Make sure "history" was included in the Takeout export.');
-  return { text: best, csv };
+  if (!bestN && !csv && !search) {
+    // Takeout often splits an export: one zip may only hold its table of contents (archive_browser.html)
+    if (all.length && all.every(f => /archive_browser/i.test(f.name)))
+      throw new Error('This zip only holds Takeout’s table of contents, not the history itself. Your export was split: the history is in the other zip from the same download (its name ends in -002.zip or similar). Pick that one, or select both zips together.');
+    throw new Error('No watch history or subscriptions found in that zip. Make sure "history" was included in the Takeout export.');
+  }
+  return { text: best, csv, search };
 }
 
 /** Import watch history and/or subscriptions. Returns a sentence saying what it learned. say(text) reports progress. */
-export async function importHistory(file, say) {
+export async function importHistory(fileOrFiles, say) {
   if (!S.key) throw new Error('Add your API key first.');
-  say('Reading file…');
-  const { text, csv } = await readFile(file, say);
+  const list = fileOrFiles instanceof File ? [fileOrFiles] : [...fileOrFiles];
+  let text = '', csv = '', search = '', firstErr = null;
+  for (const f of list) {
+    say(list.length > 1 ? `Reading ${f.name}…` : 'Reading file…');
+    try { const r = await readFile(f, say); text = text || r.text; csv = csv || r.csv; search = search || r.search; }
+    catch (e) { firstErr = firstErr || e; }
+  }
+  if (!text && !csv && !search) throw firstErr || new Error('Nothing to import in that file.');
   const subs = csv ? importCsv(csv) : 0;
-  const subMsg = subs ? `Added ${subs} subscription${subs === 1 ? '' : 's'}.` : '';
-  if (!text) { if (csv) return subMsg || 'Those subscriptions were already added.'; throw new Error('Nothing to import in that file.'); }
-  const videos = await learnHistory(text, say);
-  return `Learned from ${videos} videos. ${subMsg}`.trim();
+  const parts = [];
+  if (text) parts.push(`Learned from ${await learnHistory(text, say)} videos.`);
+  if (search) { const n = learnSearches(search); if (n) parts.push(`Read ${n} of your searches.`); }
+  if (subs) parts.push(`Added ${subs} subscription${subs === 1 ? '' : 's'}.`);
+  else if (csv && !parts.length) parts.push('Those subscriptions were already added.');
+  if (!parts.length) throw new Error('Nothing to import in that file.');
+  return parts.join(' ');
+}
+
+/** What you search for is a strong hint of interest: recent and repeated searches count most. */
+function learnSearches(text) {
+  const qs = parseSearches(text); if (!qs.length) return 0;
+  const term = {}, phrase = {};
+  qs.slice(0, 5000).forEach((q, i) => {
+    const wt = 1 - 0.7 * (i / Math.max(1, Math.min(qs.length, 5000) - 1));      // newest first
+    for (const t of Algo.terms({ title: q })) term[t] = (term[t] || 0) + wt;
+    const ws = q.split(' ');
+    if (ws.length >= 2 && ws.length <= 4) phrase[q] = (phrase[q] || 0) + wt;
+  });
+  const top = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n);
+  const t0 = top(term, 1)[0], p0 = top(phrase, 1)[0];
+  for (const [k, v] of top(term, 150)) if ((S.w[k] ?? 0) > -1) S.w[k] = Math.max(S.w[k] || 0, 3.5 * Math.log1p(v) / Math.log1p(t0[1]));
+  // phrases you searched more than once become search queries of their own
+  for (const [k, v] of top(phrase, 40)) if (v >= 1.2 && (S.w[k] ?? 0) > -1) S.w[k] = Math.max(S.w[k] || 0, 3 * Math.log1p(v) / Math.log1p(p0[1]));
+  S.seeds = [...new Set([...S.seeds, ...top(term, 6).map(x => x[0])])].slice(-30);
+  Algo.seedFromProfile(S, 0.3);
+  save();
+  return qs.length;
 }
 
 async function learnHistory(text, say) {

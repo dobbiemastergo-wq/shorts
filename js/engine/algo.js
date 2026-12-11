@@ -10,7 +10,7 @@
    - Exploration: uncertainty bonus on unfamiliar topics/channels, more of it when you keep skipping,
      and Thompson sampling over candidate sources (Chapelle & Li; Google "value of exploration").
    Pure logic, no DOM: the page calls it, and tests/simulate.js runs it against simulated users. */
-const STOP = new Set(('the a an and or of to in on for with is are was it this that my your you i me we our at by from be as so but not no yes how what why when who all just get got do does did can will new vs its out up off one more most best video videos short shorts ytshorts viral fyp foryou trending subscribe shortvideo shortsfeed tiktok reels funny official '
+const STOP = new Set(('the a an and or of to in on for with is are was it this that my your you i me we our at by from be as so but not no yes how what why when who all just get got do does did can will new vs its out up off one more most best video videos short shorts ytshorts viral fyp foryou trending subscribe shortvideo shortsfeed tiktok reels funny official won don didn doesn isn aren wasn weren couldn shouldn wouldn haven ain '
   + 'het een van met voor niet zijn wat als maar ook nog naar dit deze hoe wie waarom mijn jij wij zij bij uit door over tot dan aan der die das und ist ich nicht ein eine los las del que por para con una').split(' '));
 
 const HEADS = ['e', 's', 'l'];          // engaged (soft), skip, love
