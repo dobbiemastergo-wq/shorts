@@ -6,6 +6,7 @@ import { importHistory } from '../core/takeout.js';
 import * as subs from '../core/subs.js';
 import { comments as fetchComments, searchShorts } from '../core/youtube.js';
 import * as sync from '../core/sync.js';
+import { importAccount, forgetAccount, looksLikeClientId } from '../core/account.js';
 import { $, esc, thumb, ago, mins, compact, toast, ICON } from './dom.js';
 import { app } from './app.js';
 import { pauseForPanel } from './viewer.js';
@@ -354,6 +355,23 @@ function settings() {
     <form class="inline" id="sSync"><input type="text" id="sTok" autocomplete="off" spellcheck="false" placeholder="ghp_…" aria-label="GitHub token"><button class="btn">Connect</button></form>`}
   <p class="phint" id="sSyncMsg"></p>
 
+  <h3>Your YouTube account</h3>
+  ${S.yt ? `<p class="phint">Learned from ${S.yt.subs} subscriptions (recent ones count most) and ${S.yt.likes} liked videos, ${ago(S.yt.at)}. Drift finds new creators starting from these, so it barely needs search.</p>`
+    : `<p class="phint">Sign in with Google so Drift starts from your real subscriptions and liked videos (read-only; Drift can’t change anything in your account).</p>`}
+  ${looksLikeClientId(S.set.oauthId) ? `<div class="row"><button class="btn" id="sAcc">${S.yt ? 'Update from YouTube' : 'Sign in with Google'}</button><button class="btn" id="sAccId">Change client ID</button>${S.yt ? '<button class="btn danger" id="sAccOff">Forget</button>' : ''}</div>` : ''}
+  <details class="how" id="sAccHow" ${looksLikeClientId(S.set.oauthId) ? '' : 'open'}><summary>One-time setup (about 5 minutes)</summary>
+    <ol class="steps">
+      <li>Open <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Google Cloud → Google Auth Platform</a> in the <b>same project as your API key</b>, and click <b>Get started</b>. App name: Drift. Pick your email, Audience: <b>External</b>, then finish.</li>
+      <li>Go to <b>Audience → Test users → Add users</b> and add your own Google account.</li>
+      <li>Go to <b>Clients → Create client</b>. Application type: <b>Web application</b>.</li>
+      <li>Under <b>Authorized JavaScript origins</b> add <code>${esc(location.origin)}</code> exactly, then <b>Create</b>.</li>
+      <li>Copy the <b>Client ID</b> (ends in .apps.googleusercontent.com) and paste it below.</li>
+      <li>When you sign in, Google says it “hasn’t verified this app”: that’s normal for your own app. Tap <b>Continue</b>.</li>
+    </ol>
+    <form class="inline" id="sAccForm"><input type="text" id="sAccIn" autocomplete="off" spellcheck="false" placeholder="1234…apps.googleusercontent.com" aria-label="OAuth client ID" value="${esc(S.set.oauthId || '')}"><button class="btn">Save</button></form>
+  </details>
+  <p class="phint" id="sAccMsg"></p>
+
   <h3>Teach it faster</h3>
   <p class="phint">Import your YouTube watch history, search history and subscriptions from Google Takeout. Pick the .zip (if Takeout gave you several, select them all) or the files inside it. It’s read on this device.</p>
   <div class="row"><button class="btn" id="sHist">Import watch history</button><input type="file" id="sFile" hidden multiple accept=".zip,.json,.html,.csv,application/zip,application/json,text/html,text/csv"></div>
@@ -397,6 +415,22 @@ function settings() {
   };
   if ($('sSyncNow')) $('sSyncNow').onclick = async () => { sm('Syncing…'); try { await sync.sync(); settings(); } catch (err) { sm(err.message); } };
   if ($('sUnsync')) $('sUnsync').onclick = () => { sync.disconnect(); settings(); };
+  const am = t => $('sAccMsg').textContent = t;
+  $('sAccForm').onsubmit = e => {
+    e.preventDefault(); const v = $('sAccIn').value.trim();
+    if (!looksLikeClientId(v)) { am('That doesn’t look like a client ID. It looks like 1234567890-abc123….apps.googleusercontent.com'); return; }
+    S.set.oauthId = v; save(); settings(); setTimeout(() => $('sAcc') && $('sAcc').focus(), 30);
+  };
+  if ($('sAccId')) $('sAccId').onclick = () => { $('sAccHow').open = true; $('sAccIn').focus(); };
+  if ($('sAccOff')) $('sAccOff').onclick = () => { forgetAccount(); settings(); toast('Forgot your YouTube account data'); };
+  if ($('sAcc')) $('sAcc').onclick = async () => {
+    const b = $('sAcc'); b.disabled = true;
+    try {
+      const r = await importAccount(am);
+      resetQueue(); settings();
+      toast(`Learned from ${r.subs} subscriptions and ${r.likes} liked videos`);
+    } catch (err) { am(err.message); b.disabled = false; }
+  };
   $('sHist').onclick = () => $('sFile').click();
   $('sFile').onchange = async () => {
     const f = $('sFile').files; if (!f.length) return; const m = $('sHistMsg');

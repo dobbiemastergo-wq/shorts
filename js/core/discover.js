@@ -34,6 +34,7 @@ export function seeds() {
   for (const v of S.likes.slice(0, 200)) add(v.cid, 1);
   for (const v of S.watched.slice(0, 300)) add(v.cid, (v.pct || 0) >= 60 ? 0.5 : 0.1);
   for (const [c, v] of Object.entries(S.bseed || {})) add(c, v);
+  for (const [c, x] of Object.entries(S.ytSubs || {})) add(c, (x && x.w) || 1);   // your YouTube subscriptions, recent ones first
   return Object.entries(sc).sort((a, b) => b[1] - a[1]);
 }
 

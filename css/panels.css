@@ -120,3 +120,10 @@ ul.comments .cl svg { width: 14px; height: 14px; }
 .tilex:hover { background: var(--bad); }
 .tilex svg { width: 14px; height: 14px; }
 .hq { margin-bottom: 12px; min-height: 42px; }
+
+/* one-time setup steps (YouTube account) */
+.panel .how { margin: 6px 0 10px; font-size: 13.5px; }
+.panel .how summary { padding: 6px 0; }
+.panel .steps { padding-left: 20px; margin: 6px 0 10px; display: grid; gap: 6px; line-height: 1.45; }
+.panel .steps code { font-size: 12.5px; background: #ffffff12; padding: 1px 5px; border-radius: 5px; word-break: break-all; }
+.panel .steps a { color: var(--text); }

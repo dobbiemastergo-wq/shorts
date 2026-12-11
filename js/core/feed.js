@@ -112,9 +112,9 @@ export function refill(force) {
         await fetchInto({ type: 'q', q });
       }
       // last resort, so there is always something to scroll: Shorts you liked, until YouTube answers again
-      if (!pool.length && S.likes.length) {
+      if (!pool.length && (S.likes.length || (S.ytLikes || []).length)) {
         const shown = new Set(hist.map(v => v.id));
-        const re = S.likes.filter(x => !shown.has(x.id)).sort(() => Math.random() - 0.5).slice(0, 8);
+        const re = [...S.likes, ...(S.ytLikes || [])].filter(x => !shown.has(x.id)).sort(() => Math.random() - 0.5).slice(0, 8);
         for (const x of re) { const v = { ...x, src: 'replay', keep: true, rated: true, srcType: 'replay', srcKey: 'replay', tags: [] }; v.t = Algo.terms(v); pool.push(v); }
         if (re.length) toast('Replaying Shorts you liked while YouTube catches up');
       }
