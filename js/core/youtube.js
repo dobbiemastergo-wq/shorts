@@ -17,9 +17,24 @@ export async function api(path, params, cost) {
   if (j.error) {
     const reason = (j.error.errors && j.error.errors[0] && j.error.errors[0].reason) || j.error.message;
     if (/quotaExceeded|dailyLimitExceeded/i.test(reason)) { S.quota.out = quotaDay(); save(true); }
-    throw new Error(reason);
+    const err = new Error(reason); err.detail = j.error.message || ''; lastApiError = err;
+    throw err;
   }
+  lastApiError = null;
   return j;
+}
+/** The last error YouTube sent back (null after a request that worked). */
+export let lastApiError = null;
+/** A YouTube error in plain words, with what to do about it. */
+export function explainError(e) {
+  if (!e) return '';
+  const r = e.message + ' ' + (e.detail || '');
+  if (/referer|referrer|API_KEY_HTTP_REFERRER_BLOCKED/i.test(r)) return `Your API key doesn’t allow this website (${location.host}). In Google Cloud Console → Credentials → your key → Website restrictions, add https://${location.host}/* (or pick “None”), save, wait a minute and swipe again.`;
+  if (/keyInvalid|API_KEY_INVALID|API key not valid|keyExpired/i.test(r)) return 'YouTube says this API key isn’t valid (was it regenerated or deleted?). Open Settings → Change API key and paste the current one.';
+  if (/accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled/i.test(r)) return 'The YouTube Data API v3 isn’t turned on for this key’s project. In Google Cloud Console → APIs & Services → Library, enable “YouTube Data API v3”, then swipe again.';
+  if (/API_KEY_SERVICE_BLOCKED|blocked/i.test(r)) return 'This API key is restricted to other APIs. In Google Cloud Console → Credentials → your key → API restrictions, allow “YouTube Data API v3”.';
+  if (/forbidden/i.test(r)) return 'YouTube refused the request (forbidden): ' + (e.detail || 'check your API key’s restrictions in Google Cloud Console') + '.';
+  return '';
 }
 
 export const dur = s => { const m = /PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(s || '') || []; return (+m[1] || 0) * 3600 + (+m[2] || 0) * 60 + (+m[3] || 0); };

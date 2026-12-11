@@ -1,7 +1,7 @@
 // The feed: a pool of candidate Shorts, what you have seen this session, and the glue to the engine.
 import Algo from '../engine/algo.js';
 import { S, save, quotaUsed, quotaOut, hoursToReset, CHIPS, addWatched, addStats } from './store.js';
-import { details, fetchPlan } from './youtube.js';
+import { details, fetchPlan, explainError, lastApiError } from './youtube.js';
 import { toast } from '../ui/dom.js';
 import * as subs from './subs.js';
 
@@ -22,7 +22,8 @@ function errorToast(e) {
   lastErr = Date.now();
   if (/quota|dailyLimit/i.test(e.message)) toast(`Today’s YouTube quota is used up. It resets in about ${hoursToReset()} h`);
   else if (/offline/.test(e.message)) toast('You’re offline. Shorts already loaded still play');
-  else if (/key|API_KEY|forbidden/i.test(e.message)) toast('API key problem: ' + e.message);
+  else if (explainError(e)) toast('API key problem. See the message on the video');
+  else if (/key/i.test(e.message)) toast('API key problem: ' + e.message);
   else toast('Network hiccup, trying again soon');
 }
 /** Why the feed can't load more right now, in words (or '' if it can). */
@@ -30,6 +31,7 @@ export function stuckReason() {
   if (!S.key) return 'Add your YouTube API key in Settings to start.';
   if (quotaOut()) return `Today’s YouTube quota is used up. It resets in about ${hoursToReset()} hours. Meanwhile you can rewatch your Liked Shorts or your Subscriptions.`;
   if (!navigator.onLine) return 'You’re offline. Connect to the internet and swipe again.';
+  const why = explainError(lastApiError); if (why) return why;
   return 'Nothing came back. Check your connection or API key, then swipe to try again.';
 }
 
