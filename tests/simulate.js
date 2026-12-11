@@ -54,8 +54,10 @@ function run(seed, mode) {
   for (let i = 0; i < N; i++) {
     if (i === SHIFT) for (let j = 0; j < 3; j++) { const a = order[j], b = order[8 + j]; [pref[a], pref[b]] = [pref[b], pref[a]]; }
     if (pool.length < 30) refill();
+    if (!pool.length) refill();
     const ix = mode === 'random' ? Math.floor(rnd() * pool.length) : Algo.rank(S, pool, sess, rnd);
-    const v = pool.splice(ix, 1)[0]; seen.add(v.id);
+    if (!pool.length) { log.push(0); continue; }
+    const v = pool.splice(ix < 0 ? 0 : ix, 1)[0]; seen.add(v.id);
     Algo.note(sess, v);
     const o = behave(v);
     if (mode !== 'random') Algo.update(S, v, { ...o, dur: v.dur }, sess);

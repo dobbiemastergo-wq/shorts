@@ -38,7 +38,7 @@ export function refill(force) {
       for (let tries = 0, max = pool.length < 10 || force ? 3 : 1; tries < max && (needMore() || force); tries++) {
         let p;
         if (feed.steer && (tries === 0 || Math.random() < 0.7)) p = { type: 'q', q: feed.steer.q };
-        else p = Algo.plan(S, { quotaUsed: quotaUsed(), bored: Algo.bored(sess), blocked: S.blocked, chips: CHIPS });
+        else p = Algo.plan(S, { quotaUsed: quotaUsed(), bored: Algo.bored(sess), blocked: S.blocked, chips: CHIPS, rc: true });
         await fetchInto(p);
         force = false;
       }
@@ -133,5 +133,7 @@ export function whyText(v) {
   if (v.explore) return 'Trying something new for you';
   if (v.why && v.why.length) return 'Because you like ' + v.why.join(', ');
   if ((S.ch[v.cid] || 0) > 1) return 'You watch ' + v.ch + ' a lot';
+  if (v.srcType === 'rc') return 'Similar to channels you watch';
+  if ((v.srcKey || '').startsWith('pop:')) return 'Popular with people into ' + v.srcKey.slice(4);
   return v.srcType === 'tr' ? 'Trending near you' : 'Exploring something new';
 }

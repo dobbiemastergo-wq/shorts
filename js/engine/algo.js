@@ -18,7 +18,7 @@ const PRIOR = { e: 0, s: -0.6, l: -1.6 };
 const VALUE = { e: 1.0, l: 1.0, s: -1.2 };
 const MAXF = 4000;
 // tunable settings (tuned in simulation)
-const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, lr: 0.6, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nCap: 30, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5 };
+const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, lr: 0.6, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nCap: 30, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5, crowd: 0.2, rcMul: 1 };
 const sig = z => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
@@ -75,6 +75,14 @@ function predict(S, v) {
   return o;
 }
 
+/* crowd signal: how strongly other viewers reacted (likes and comments per view, vs typical Shorts) */
+function crowd(v) {
+  if (v.likes == null || !v.views || v.views < 300) return 0;
+  let r = Math.log(Math.max(v.likes, 1) / v.views / 0.03) / 1.1;
+  if (v.comments != null) r += 0.3 * Math.log((v.comments + 1) / v.views / 0.001) / 1.5;
+  return clamp(r, -1.5, 1.5);
+}
+
 /* fast topic/channel affinity (running reward per term), complements the slower model */
 function profile(S, v) {
   const tv = 1 / Math.sqrt(v.t.length + 1); let s = 0;
@@ -117,7 +125,7 @@ function rank(S, pool, sess, rnd = Math.random) {
     const fat = fatigue(sess, v);
     let s = explore
       ? 1.5 * p.unc + 0.3 * p.value - 0.5 * fat
-      : p.value + P.kappa * profile(S, v) + beta * p.unc + gamma * sessionScore(sess, v) - phi * fat;
+      : p.value + P.kappa * profile(S, v) + P.crowd * crowd(v) + beta * p.unc + gamma * sessionScore(sess, v) - phi * fat;
     s += (rnd() - 0.5) * 0.15;                       // small tie-breaking noise
     v._p = p; v._s = s;
     if (s > bs) { bs = s; best = i; }
@@ -241,11 +249,11 @@ function softPick(entries, temp, rnd) {
   for (let i = 0; i < top.length; i++) { r -= ex[i]; if (r <= 0) return top[i][0]; }
   return top[0][0];
 }
-const COST = { q: 101, fresh: 101, x: 101, ch: 2, tr: 2 };
+const COST = { q: 101, fresh: 101, x: 101, ch: 2, tr: 2, rc: 3 };
 function plan(S, ctx, rnd = Math.random) {
   const quotaFrac = clamp((ctx.quotaUsed || 0) / 10000, 0, 1);
   const chans = Object.entries(S.ch).filter(([c, v]) => v > 0.4 && !(ctx.blocked || {})[c] && !(S.chf[c] > Date.now() - 4 * 36e5)).sort((a, b) => b[1] - a[1]);
-  const opts = ['q', 'fresh', 'x', 'tr']; if (chans.length) opts.push('ch');
+  const opts = ['q', 'fresh', 'x', 'tr']; if (chans.length) opts.push('ch'); if (chans.length && ctx.rc) opts.push('rc');
   let best = 'q', bs = -1;
   for (const o of opts) {
     const sb = S.sb[o] || { a: 1, b: 1 };
@@ -254,10 +262,11 @@ function plan(S, ctx, rnd = Math.random) {
     if (o === 'x') { if (ctx.bored) s = Math.max(s, 0.9); else if (rnd() < P.xFloor) s = 1; } // keep a floor of exploration
     if (o === 'tr') s *= P.trMul;
     if (o === 'ch') s *= P.chMul;
+    if (o === 'rc') s *= P.rcMul;
     if (s > bs) { bs = s; best = o; }
   }
   if (quotaFrac > 0.97) best = chans.length ? 'ch' : 'tr';
-  if (best === 'ch') { const c = softPick(chans, 1.5, rnd); return { type: 'ch', cid: c }; }
+  if (best === 'ch' || best === 'rc') { const c = softPick(chans, 1.5, rnd); return { type: best, cid: c }; }
   if (best === 'tr') { const cats = Object.entries(S.cats).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]); return { type: 'tr', cat: cats.length && rnd() < 0.7 ? softPick(cats, 1, rnd) : '' }; }
   if (best === 'x') return { type: 'x', q: exploreQuery(S, ctx, rnd) };
   const ws = Object.entries(S.w).filter(([, v]) => v > 0.3).sort((a, b) => b[1] - a[1]);
@@ -275,5 +284,5 @@ function exploreQuery(S, ctx, rnd) {
   return pool[Math.floor(rnd() * pool.length)] || 'funny';
 }
 
-const Algo = { P, terms, seedFromProfile, profile, init, features, predict, rank, update, labels, newSession, note, plan, dropTopic, block, durB, prune, bored };
+const Algo = { P, crowd, terms, seedFromProfile, profile, init, features, predict, rank, update, labels, newSession, note, plan, dropTopic, block, durB, prune, bored };
 export default Algo;

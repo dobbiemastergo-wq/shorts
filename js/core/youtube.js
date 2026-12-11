@@ -25,7 +25,7 @@ export async function details(ids, src) {
   return j.items.filter(x => x.status.embeddable && dur(x.contentDetails.duration) <= 180 && dur(x.contentDetails.duration) > 0).map(x => {
     const st = x.statistics || {};
     const v = { id: x.id, title: x.snippet.title, ch: x.snippet.channelTitle, cid: x.snippet.channelId, cat: x.snippet.categoryId,
-      tags: x.snippet.tags || [], views: +(st.viewCount || 0), likes: st.likeCount != null ? +st.likeCount : null,
+      tags: x.snippet.tags || [], views: +(st.viewCount || 0), likes: st.likeCount != null ? +st.likeCount : null, comments: st.commentCount != null ? +st.commentCount : null,
       pub: Date.parse(x.snippet.publishedAt) || 0, dur: dur(x.contentDetails.duration), src };
     v.t = Algo.terms(v);
     return v;
@@ -40,8 +40,31 @@ export async function checkKey(key) {
 
 const lang = () => S.set.lang === 'any' ? '' : S.set.lang === 'auto' ? (navigator.language || 'en').split('-')[0] : S.set.lang;
 
+/** Channels a creator features on their channel page: "if you like them, try these". Cached for a week. */
+async function related(cid) {
+  S.rel = S.rel || {};
+  const e = S.rel[cid];
+  if (e && Date.now() - e.at < 7 * 864e5) return e.c;
+  let c = [];
+  try {
+    const j = await api('channelSections', { part: 'contentDetails', channelId: cid }, 1);
+    c = [...new Set(j.items.flatMap(x => (x.contentDetails && x.contentDetails.channels) || []))].filter(x => x !== cid).slice(0, 40);
+  } catch (err) { if (/quota|key/i.test(err.message)) throw err; }
+  S.rel[cid] = { at: Date.now(), c };
+  const keys = Object.keys(S.rel); if (keys.length > 300) delete S.rel[keys[0]];
+  return c;
+}
+
 /** Run one plan from Algo.plan: returns candidate ids and a key naming the source. */
 export async function fetchPlan(p) {
+  if (p.type === 'rc') {
+    const fresh = (await related(p.cid)).filter(c => !S.blocked[c] && !(S.chf[c] > Date.now() - 4 * 36e5) && !((S.ch[c] || 0) < -1));
+    // prefer featured channels you have not seen much yet
+    fresh.sort((a, b) => (S.ch[a] || 0) - (S.ch[b] || 0) + (Math.random() - 0.5));
+    if (!fresh.length) { S.chf[p.cid] = Date.now(); return { ids: [], key: 'rc:' + p.cid }; }
+    const r = await fetchPlan({ type: 'ch', cid: fresh[0] });
+    return { ids: r.ids, key: 'rc:' + fresh[0] };
+  }
   if (p.type === 'ch') {
     S.chf[p.cid] = Date.now();
     const list = async id => (await api('playlistItems', { part: 'contentDetails', playlistId: id, maxResults: 25 }, 1)).items.map(x => x.contentDetails.videoId);
@@ -61,8 +84,10 @@ export async function fetchPlan(p) {
   }
   const q = { part: 'id', type: 'video', videoDuration: 'short', videoEmbeddable: 'true', maxResults: 20, q: p.q + ' #shorts', safeSearch: S.set.safe || 'moderate' };
   const l = lang(); if (l) q.relevanceLanguage = l;
-  const tk = p.type + ':' + p.q;
+  let tk = p.type + ':' + p.q;
   if (p.type === 'fresh') { q.order = 'date'; q.publishedAfter = new Date(Date.now() - 14 * 864e5).toISOString(); }
+  // sometimes: the most-watched Shorts of the past year on this topic, i.e. what the crowd that likes it watched most
+  else if (p.type === 'q' && Math.random() < 0.25) { q.order = 'viewCount'; q.publishedAfter = new Date(Date.now() - 365 * 864e5).toISOString(); tk = 'pop:' + p.q; }
   if (S.tok[tk]) q.pageToken = S.tok[tk];
   const j = await api('search', q, 100);
   S.tok[tk] = j.nextPageToken || '';
