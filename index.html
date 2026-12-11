@@ -58,7 +58,7 @@ details ol{padding-left:20px;margin:8px 0}
 #paused svg{width:34px;fill:#fff}
 #toast{position:absolute;left:50%;top:calc(18px + env(safe-area-inset-top));transform:translateX(-50%);background:var(--glass);padding:8px 14px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
 #toast.on{opacity:1}
-#status{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:30px;color:var(--dim)}
+#status{position:absolute;inset:0;pointer-events:none;display:grid;place-items:center;text-align:center;padding:30px;color:var(--dim)}
 /* sheet */
 #sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end}
 #sheet .pan{width:100%;max-height:85vh;overflow-y:auto;background:#121214;border-radius:20px 20px 0 0;padding:20px 18px calc(24px + env(safe-area-inset-bottom))}
@@ -276,11 +276,19 @@ async function show(i){
   if(S.sound){P.unMute();P.setVolume(100)}else P.mute();
   if(pool.length<6)refill();
 }
+let fails=0;
 function onState(e){
-  if(e.data===YT.PlayerState.PLAYING)$('cover').classList.add('off');
+  if(e.data===YT.PlayerState.PLAYING){$('cover').classList.add('off');fails=0}
   if(e.data===YT.PlayerState.ENDED){loops++;P.seekTo(0);P.playVideo()}
 }
-function onErr(){toast('That one cannot play here, skipping');if(cur){cur.rated=true}setTimeout(()=>show(idx+1),300)}
+function onErr(e){
+  fails++;if(cur){cur.rated=true}
+  if(fails>=4){
+    status(location.protocol==='file:'
+      ?'YouTube blocks videos in a page opened as a file. Open your hosted link instead: https://dobbiemastergo-wq.github.io/shorts/'
+      :'YouTube refused '+fails+' videos in a row (error '+(e&&e.data)+'). Embeds may be blocked on this network. Swipe to try again.');
+    fails=0;return}
+  toast('That one cannot play here, skipping');setTimeout(()=>show(idx+1),300)}
 
 /* ---------- gestures ---------- */
 function like(){if(!cur)return;cur.liked=!cur.liked;$('bLike').classList.toggle('on',cur.liked);if(cur.liked){const h=$('heart');h.classList.remove('pop');h.offsetWidth;h.classList.add('pop')}}
@@ -371,9 +379,10 @@ async function startFeed(){
   if(P){if(idx<0)show(0);else if(paused)togglePause();return}
   status('Loading player…');
   await loadYT();
-  P=new YT.Player('player',{width:'100%',height:'100%',playerVars:{playsinline:1,controls:0,rel:0,modestbranding:1,iv_load_policy:3,mute:1,autoplay:1,fs:0,disablekb:1},
+  P=new YT.Player('player',{width:'100%',height:'100%',playerVars:{playsinline:1,controls:0,rel:0,modestbranding:1,iv_load_policy:3,mute:1,autoplay:1,fs:0,disablekb:1,origin:location.origin},
     events:{onReady:()=>{ready=true;show(0)},onStateChange:onState,onError:onErr}});
 }
+if(location.protocol==='file:'){$('err').textContent='Heads up: videos will not play from a downloaded file. Use https://dobbiemastergo-wq.github.io/shorts/'}
 S.key&&(S.seeds.length||Object.keys(S.w).length)?startFeed():openSetup();
 }
 </script>
