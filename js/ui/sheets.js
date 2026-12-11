@@ -1,5 +1,5 @@
 // The "More" menu for the current Short (speed, volume, captions, not interested…) and channel pages.
-import { S, save } from '../core/store.js';
+import { S, save, isSaved, toggleSaved } from '../core/store.js';
 import Algo from '../engine/algo.js';
 import { channelInfo, channelShorts } from '../core/youtube.js';
 import { resetQueue, sess } from '../core/feed.js';
@@ -21,10 +21,12 @@ export function openMore(v) {
       <button class="iconbtn" data-close aria-label="Close">${ICON.close}</button></div>
     <div class="mrow speed"><span>${ICON.speed}Speed</span><div class="seg">${SPEEDS.map(r => `<button data-rate="${r}" class="${player.baseRate() === r ? 'on' : ''}">${r === 1 ? '1×' : r + '×'}</button>`).join('')}</div></div>
     <div class="mrow"><span>${ICON.volume}Volume</span><input type="range" id="mVol" min="0" max="100" step="5" value="${S.vol ?? 100}" aria-label="Volume"></div>
+    <button class="mitem" id="mSave">${ICON.bookmark}<span>Save for later</span><i class="state">${isSaved(v.id) ? 'Saved' : ''}</i></button>
     <button class="mitem" id="mCC">${ICON.cc}<span>Captions</span><i class="state">${S.set.cc ? 'On' : 'Off'}</i></button>
     ${v.desc || /#/.test(v.title || '') ? `<button class="mitem" id="mDesc">${ICON.info}<span>Description and hashtags</span></button>` : ''}
     <button class="mitem" id="mChan">${ICON.user}<span>Go to channel</span></button>
     <button class="mitem" id="mLink">${ICON.link}<span>Copy link</span></button>
+    ${document.fullscreenEnabled ? `<button class="mitem" id="mFull">${ICON.full}<span>${document.fullscreenElement ? 'Exit full screen' : 'Full screen'}</span></button>` : ''}
     <a class="mitem" href="${esc(ytUrl(v.id))}" target="_blank" rel="noopener">${ICON.yt}<span>Open on YouTube</span></a>
     <div class="msep"></div>
     ${topics.length ? `<div class="mrow wrap"><span>${ICON.nope}Show less of</span><div class="chips">${topics.map(t => `<button class="chip" data-less="${esc(t)}">${esc(t)}</button>`).join('')}</div></div>` : ''}
@@ -50,6 +52,8 @@ export function openMore(v) {
     Algo.dropTopic(S, b.dataset.less); save(); resetQueue();
     b.disabled = true; b.classList.add('on'); toast('You’ll see less ' + b.dataset.less);
   });
+  $('mSave').onclick = () => { toggleSave(v); $('mSave').querySelector('.state').textContent = isSaved(v.id) ? 'Saved' : ''; };
+  if ($('mFull')) $('mFull').onclick = () => { close(); fullscreen(); };
   $('mNope').onclick = () => { close(); app.notInterested(); };
   $('mBlock').onclick = () => { close(); app.blockChannel(); };
 }
@@ -104,4 +108,16 @@ export function closeChannel() {
   setTimeout(() => { if (!chdrawer.classList.contains('show')) chdrawer.hidden = true; }, 220);
 }
 chdrawer.querySelectorAll('[data-chclose]').forEach(b => b.onclick = closeChannel);
+/* ----- save for later, full screen ----- */
+export function toggleSave(v) {
+  if (!v) return;
+  const on = toggleSaved(v);
+  toast(on ? 'Saved for later' : 'Removed from saved', on ? { label: 'View', run: () => app.open('liked', 'saved') } : undefined);
+}
+export function fullscreen() {
+  if (!document.fullscreenEnabled) return;
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  else document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+}
 app.openChannel = openChannel; app.closeChannel = closeChannel; app.openMore = openMore;
+app.toggleSave = toggleSave; app.fullscreen = fullscreen;

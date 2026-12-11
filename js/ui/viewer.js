@@ -1,10 +1,11 @@
 // The Shorts viewer: showing a Short, learning when you leave it, gestures, keyboard and actions.
-import { S, save, isLiked, addLike, removeLike } from '../core/store.js';
+import { S, save, isLiked, addLike, removeLike, quotaOut } from '../core/store.js';
 import Algo from '../engine/algo.js';
 import { feed, at, learn, peek, hist, whyText, queueNext, refill, stuckReason, dropChannel } from '../core/feed.js';
 import * as player from './player.js';
 import { $, ICON, toast, thumb, ytUrl, compact, ago, esc } from './dom.js';
 import * as subs from '../core/subs.js';
+import { details } from '../core/youtube.js';
 import { app } from './app.js';
 
 let cur = null, shownAt = 0, fails = 0, busy = false, progT = 0, moving = false;
@@ -108,6 +109,17 @@ function render() {
   $('likeN').textContent = v.likes != null ? compact(v.likes + (v.liked ? 1 : 0)) : 'Like';
   $('pfill').style.transform = 'scaleX(0)';
   renderSound();
+  hydrate(v);
+}
+// Shorts played from Liked/History only keep a title: fetch the rest (likes, upload date, description) for 1 quota unit
+function hydrate(v) {
+  if (v.likes != null || v._hyd || quotaOut() || !navigator.onLine) return;
+  v._hyd = true;
+  details([v.id], 'lib').then(([d]) => {
+    if (!d) return;
+    const { src, why, ...rest } = d; Object.assign(v, rest);
+    if (cur === v) render();
+  }).catch(() => {});
 }
 // Browsers only allow sound after you've touched the page once: until then, say so instead of pretending it's on
 let unlocked = false;
@@ -296,8 +308,9 @@ $('chan').onclick = () => cur && app.openChannel(cur);
 /* ----- keyboard ----- */
 let shiftHeld = false;
 window.addEventListener('keydown', e => {
+  // Esc closes whatever is open, even while typing in a box
+  if (e.key === 'Escape') { if (e.target.blur) e.target.blur(); app.close(); app.closeComments(); return; }
   if (e.target.closest('input,textarea,select') || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === 'Escape') { app.close(); app.closeComments(); return; }
   if (panelOpen() || !cur) return;
   const k = e.key.toLowerCase();
   if (k === 'arrowdown' || k === 'j') { e.preventDefault(); next(); }
@@ -308,7 +321,9 @@ window.addEventListener('keydown', e => {
   else if (k === 'l') like();
   else if (k === 'n') nope();
   else if (k === 'c') app.comments(cur);
-  else if (k === 'f') toggleSub();
+  else if (k === 'u') toggleSub();
+  else if (k === 'f') app.fullscreen();
+  else if (k === 'v') app.toggleSave(cur);
   else if (k === 'o') app.openChannel(cur);
   else if (k === '.') app.openMore(cur);
   else if (k === '-' || k === '=' || k === '+') { const v = Math.max(0, Math.min(100, (S.vol ?? 100) + (k === '-' ? -10 : 10))); player.setVolume(v); if (v > 0 && !S.sound) toggleSound(); toast('Volume ' + v + '%'); save(true); }

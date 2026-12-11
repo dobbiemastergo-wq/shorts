@@ -67,7 +67,7 @@ export function play(id) {
     wraps[active].classList.add('on');
     P[active].playVideo();
   } else {
-    ccOn[active] = false; P[active].loadVideoById({ videoId: id, suggestedQuality: 'hd1080' });
+    ccOn[active] = false; P[active].loadVideoById({ videoId: id, suggestedQuality: quality() });
   }
   cuedId = null;
   setRate(base);
@@ -75,11 +75,14 @@ export function play(id) {
   track();
 }
 /** Load the next Short in the hidden player. */
+const quality = () => S.set.saver ? 'large' : 'hd1080';
 export function cue(id) {
   if (!id || cuedId === id) return;
   const other = 1 - active;
+  // data saver: only get the next Short ready, don't download it in advance
+  if (S.set.saver) { try { warm[other] = false; P[other].cueVideoById({ videoId: id, suggestedQuality: quality() }); cuedId = id; } catch (e) { cuedId = null; } return; }
   // load (not just cue) so YouTube actually buffers it; the state handler pauses it right away
-  try { P[other].mute(); warm[other] = true; ccOn[other] = false; P[other].loadVideoById({ videoId: id, suggestedQuality: 'hd1080' }); cuedId = id; } catch (e) { cuedId = null; warm[other] = false; }
+  try { P[other].mute(); warm[other] = true; ccOn[other] = false; P[other].loadVideoById({ videoId: id, suggestedQuality: quality() }); cuedId = id; } catch (e) { cuedId = null; warm[other] = false; }
 }
 export const cued = () => cuedId;
 let canSound = false;   // set after the first touch/key on the page; unmuting earlier makes browsers pause the video

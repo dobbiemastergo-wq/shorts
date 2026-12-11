@@ -5,7 +5,7 @@ import { S, save, hooks } from './store.js';
 const YKEY = 'shortsfeed.sync', GFILE = 'shorts-sync.json', GH = 'https://api.github.com/';
 export const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=Scroll%20sync';
 const SYNCED = ['key', 'w', 'ch', 'cats', 'q', 'blocked', 'seen', 'seeds', 'tok', 'v2', 'histImported', 'sound', 'updated',
-  'm', 'n', 'dq', 'sb', 'noSH', 'chf', 'likes', 'watched', 'stats', 'set', 'subs', 'subSeen'];
+  'm', 'n', 'dq', 'sb', 'noSH', 'chf', 'likes', 'saved', 'watched', 'stats', 'set', 'subs', 'subSeen'];
 
 export let Y = {};
 try { Y = JSON.parse(localStorage.getItem(YKEY) || '{}'); } catch (e) { Y = {}; }

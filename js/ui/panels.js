@@ -1,5 +1,5 @@
 // Panels: Liked, History, Your taste, Settings. A bottom sheet on phones, a side drawer on computers.
-import { S, save, quotaUsed, removeLike, replaceState, applyTuning, today, dayKey } from '../core/store.js';
+import { S, save, quotaUsed, removeLike, toggleSaved, replaceState, applyTuning, today, dayKey } from '../core/store.js';
 import Algo from '../engine/algo.js';
 import { resetQueue } from '../core/feed.js';
 import { importHistory } from '../core/takeout.js';
@@ -14,8 +14,10 @@ import { installState, install } from './install.js';
 let tab = 'subs', likedShown = 60;
 const drawer = $('drawer'), body = $('pbody');
 
-export function open(t) {
-  tab = t || tab;
+let lib = 'liked';       // Liked tab shows 'liked' or 'saved'
+let histQ = '';          // History filter
+export function open(t, sub) {
+  tab = t || tab; if (sub) lib = sub;
   drawer.hidden = false;
   requestAnimationFrame(() => drawer.classList.add('show'));
   pauseForPanel(true);
@@ -187,22 +189,38 @@ app.closeComments = closeComments;
 app.openComments = openComments;
 cdrawer.querySelectorAll('[data-cclose]').forEach(b => b.onclick = closeComments);
 function liked() {
-  const L = S.likes;
-  if (!L.length) { body.innerHTML = empty('heart', 'No likes yet', 'Double-tap a Short or tap the heart. Your likes collect here so you can watch them again.'); return; }
-  body.innerHTML = `<div class="phint">${L.length} liked Short${L.length === 1 ? '' : 's'}. Tap one to watch it again.</div>${tiles(L.slice(0, likedShown))}
-    ${L.length > likedShown ? '<button class="btn wide" id="more">Show more</button>' : ''}`;
-  playFrom(L);
-  if ($('more')) $('more').onclick = () => { likedShown += 60; liked(); };
+  const saved = lib === 'saved', L = saved ? (S.saved || []) : S.likes;
+  const seg = `<div class="seg small libseg" id="libSeg"><button data-lib="liked" class="${saved ? '' : 'on'}">Liked · ${S.likes.length}</button><button data-lib="saved" class="${saved ? 'on' : ''}">Saved · ${(S.saved || []).length}</button></div>`;
+  if (!L.length) body.innerHTML = seg + (saved ? empty('bookmark', 'Nothing saved yet', 'Tap ••• on a Short and choose Save for later (or press V). Saved Shorts wait here.')
+    : empty('heart', 'No likes yet', 'Double-tap a Short or tap the heart. Your likes collect here so you can watch them again.'));
+  else {
+    body.innerHTML = `${seg}<div class="subhead"><p class="phint">${saved ? 'Saved for later. Tap one to watch it.' : 'Tap one to watch it again.'}</p>
+      <button class="btn" id="libPlay">${ICON.play}Play all</button></div>${tiles(L.slice(0, likedShown))}
+      ${L.length > likedShown ? '<button class="btn wide" id="more">Show more</button>' : ''}`;
+    playFrom(L);
+    $('libPlay').onclick = () => { close(); app.playList(L.slice(0, 100), null); };
+    if ($('more')) $('more').onclick = () => { likedShown += 60; liked(); };
+    if (saved) body.querySelectorAll('.tile').forEach(t => {
+      const x = document.createElement('span'); x.className = 'tilex'; x.innerHTML = ICON.close; x.title = 'Remove from saved';
+      x.onclick = e => { e.stopPropagation(); const v = S.saved.find(s => s.id === t.dataset.id); if (v) toggleSaved(v); liked(); };
+      t.appendChild(x);
+    });
+  }
+  body.querySelectorAll('[data-lib]').forEach(b => b.onclick = () => { lib = b.dataset.lib; likedShown = 60; liked(); });
 }
 
 /* ----- History ----- */
 function history() {
-  const H = S.watched;
-  if (!H.length) { body.innerHTML = empty('clock', 'Nothing watched yet', 'Shorts you watch show up here, newest first.'); return; }
-  body.innerHTML = `<div class="phint">Your last ${H.length} Shorts. <button class="link" id="clearH">Clear history</button></div>
+  const all = S.watched;
+  if (!all.length) { body.innerHTML = empty('clock', 'Nothing watched yet', 'Shorts you watch show up here, newest first.'); return; }
+  const q = histQ.trim().toLowerCase();
+  const H = q ? all.filter(x => ((x.title || '') + ' ' + (x.ch || '')).toLowerCase().includes(q)) : all;
+  body.innerHTML = `<input type="search" id="hQ" class="hq" placeholder="Search your history" aria-label="Search your history" value="${esc(histQ)}">
+    <div class="phint">${q ? `${H.length} of ${all.length} Shorts match` : `Your last ${all.length} Shorts.`} <button class="link" id="clearH">Clear history</button></div>
     <ul class="rows">${H.slice(0, 150).map(x => `<li><button data-play="${esc(x.id)}">
       <img loading="lazy" alt="" src="${esc(thumb(x.id))}"><span><b>${esc(x.title)}</b><small>${esc(x.ch || '')} · ${ago(x.at)} · watched ${x.pct}%</small></span></button></li>`).join('')}</ul>`;
   playFrom(H);
+  $('hQ').oninput = e => { histQ = e.target.value; history(); const i = $('hQ'); i.focus(); i.setSelectionRange(i.value.length, i.value.length); };
   $('clearH').onclick = e => {
     if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to clear'; return; }
     S.watched = []; save(); history(); toast('History cleared');
@@ -308,6 +326,7 @@ function settings() {
   ${sw('sAuto', S.set.autoNext, 'Play the next Short automatically', 'Off: Shorts loop until you swipe, like on YouTube.')}
   ${sw('sSound', S.sound, 'Start with sound on')}
   ${sw('sWhy', S.set.why, 'Show why each Short was picked')}
+  ${sw('sSaver', S.set.saver, 'Data saver', 'Lower quality and no loading ahead. Uses much less mobile data; the next Short starts a bit slower.')}
   ${sw('sClean', S.set.clean, 'Hide YouTube’s labels on the video', 'Crops YouTube’s own title and buttons off the video edges. Turn off if videos look cut off.')}
   <label class="field"><span>Break reminder</span><select id="sBreak">
     <option value="0">Off</option><option value="15">After 15 minutes</option><option value="30">After 30 minutes</option><option value="60">After 1 hour</option></select></label>
@@ -349,6 +368,7 @@ function settings() {
   if ($('sInstall')) $('sInstall').onclick = async () => { if (await install()) toast('Installed'); settings(); };
   $('sSafe').value = S.set.safe; $('sLang').value = S.set.lang; $('sBreak').value = String(S.set.breakMin || 0);
   $('sClean').onchange = e => { S.set.clean = e.target.checked; save(); document.body.classList.toggle('clean', S.set.clean); };
+  $('sSaver').onchange = e => { S.set.saver = e.target.checked; save(); };
   $('sBreak').onchange = e => { S.set.breakMin = +e.target.value; save(); };
   const set = (k, v) => { S.set[k] = v; save(); };
   $('sAuto').onchange = e => set('autoNext', e.target.checked);

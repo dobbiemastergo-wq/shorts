@@ -6,10 +6,10 @@ export const CHIPS = ['gaming', 'minecraft', 'football', 'basketball', 'comedy s
   'anime', 'music', 'dance', 'science', 'tech', 'animals', 'cats', 'dogs', 'satisfying', 'art', 'fashion', 'travel', 'fails', 'pranks',
   'movies', 'edits', 'asmr', 'life hacks', 'history', 'space'];
 
-const defaultSettings = () => ({ autoNext: false, why: true, safe: 'moderate', lang: 'auto', adv: 0.5, clean: true, breakMin: 0 });
+const defaultSettings = () => ({ autoNext: false, why: true, safe: 'moderate', lang: 'auto', adv: 0.5, clean: true, breakMin: 0, saver: false });
 const defaults = () => ({
   key: '', w: {}, ch: {}, blocked: {}, seen: [], tok: {}, q: {}, quota: { day: '', used: 0 }, sound: false, seeds: [], cats: {},
-  likes: [], watched: [], subs: {}, subSeen: 0, stats: { day: '', count: 0, secs: 0, total: 0, totalSecs: 0 }, set: defaultSettings(),
+  likes: [], saved: [], watched: [], subs: {}, subSeen: 0, stats: { day: '', count: 0, secs: 0, total: 0, totalSecs: 0 }, set: defaultSettings(),
 });
 
 /** The one state object. Never reassigned, so every module can import it directly. */
@@ -71,6 +71,12 @@ const slim = v => ({ id: v.id, title: v.title, ch: v.ch, cid: v.cid, dur: v.dur 
 export const isLiked = id => S.likes.some(x => x.id === id);
 export function addLike(v) { if (!isLiked(v.id)) S.likes.unshift({ ...slim(v), at: Date.now() }); S.likes = S.likes.slice(0, 1000); save(); }
 export function removeLike(id) { S.likes = S.likes.filter(x => x.id !== id); save(); }
+/** "Save for later" list. Returns true when the Short is now saved. */
+export const isSaved = id => (S.saved || []).some(x => x.id === id);
+export function toggleSaved(v) {
+  if (isSaved(v.id)) { S.saved = S.saved.filter(x => x.id !== v.id); save(); return false; }
+  S.saved = [{ ...slim(v), at: Date.now() }, ...(S.saved || [])].slice(0, 500); save(); return true;
+}
 export function addWatched(v, pct) {
   S.watched = [{ ...slim(v), at: Date.now(), pct: Math.round(Math.min(1, pct) * 100) }, ...S.watched.filter(x => x.id !== v.id)].slice(0, 300);
 }

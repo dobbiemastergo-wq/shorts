@@ -7,7 +7,7 @@
 .drawer:not(.show) .scrim { opacity: 0; transition: opacity .2s; }
 .phead { position: relative; display: flex; align-items: center; gap: 6px; padding: 18px 10px 10px 14px; border-bottom: 1px solid var(--line); touch-action: none; }
 .grab { position: absolute; left: 50%; top: 7px; width: 40px; height: 5px; margin-left: -20px; border-radius: 3px; background: #ffffff30; }
-.tabs { flex: 1; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; }
+.tabs { flex: 1; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; mask-image: linear-gradient(90deg, #000 calc(100% - 28px), transparent); }
 .tabs::-webkit-scrollbar { display: none; }
 .tabs button { padding: 7px 11px; border-radius: 999px; font-weight: 600; font-size: 14px; color: var(--dim); white-space: nowrap; }
 .tabs button:hover { color: var(--text); }
@@ -112,3 +112,11 @@ ul.comments .cl svg { width: 14px; height: 14px; }
   .drawer.comments .scrim { display: none; }
   .drawer.comments .panel { pointer-events: auto; }
 }
+
+/* library: Liked / Saved switch, remove from saved, history search */
+.libseg { display: flex; width: 100%; margin-bottom: 14px; }
+.libseg button { flex: 1; padding: 8px 0; font-size: 13.5px; }
+.tilex { position: absolute; z-index: 2; top: 6px; right: 6px; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #000a; color: #fff; }
+.tilex:hover { background: var(--bad); }
+.tilex svg { width: 14px; height: 14px; }
+.hq { margin-bottom: 12px; min-height: 42px; }
