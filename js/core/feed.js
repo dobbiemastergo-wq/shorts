@@ -176,7 +176,7 @@ export function whyText(v) {
 
 /* ----- survive a refresh: keep the ranked queue (this device) and the session (this tab) ----- */
 const PKEY = 'shortsfeed.pool', SSKEY = 'shortsfeed.sess';
-const slimV = v => ({ id: v.id, title: v.title, ch: v.ch, cid: v.cid, cat: v.cat, tags: (v.tags || []).slice(0, 12), views: v.views, likes: v.likes,
+const slimV = v => ({ id: v.id, al: v.al ?? '', title: v.title, ch: v.ch, cid: v.cid, cat: v.cat, tags: (v.tags || []).slice(0, 12), views: v.views, likes: v.likes,
   comments: v.comments, pub: v.pub, dur: v.dur, desc: (v.desc || '').slice(0, 300), src: v.src, srcType: v.srcType, srcKey: v.srcKey, why: v.why, explore: v.explore });
 export function persist() {
   try {
@@ -188,6 +188,6 @@ export function persist() {
 }
 try {
   const o = JSON.parse(localStorage.getItem(PKEY) || 'null');
-  if (o && Date.now() - o.at < 2 * 864e5) for (const v of o.items) if (!S.seen.includes(v.id) && !S.blocked[v.cid]) { v.t = Algo.terms(v); pool.push(v); }
+  if (o && Date.now() - o.at < 2 * 864e5) for (const v of o.items) if (v.al !== undefined && !S.seen.includes(v.id) && !S.blocked[v.cid]) { v.t = Algo.terms(v); pool.push(v); }
 } catch (e) { /* start with an empty queue */ }
 try { const o = JSON.parse(sessionStorage.getItem(SSKEY) || 'null'); if (o) Object.assign(sess, o); } catch (e) { /* new session */ }

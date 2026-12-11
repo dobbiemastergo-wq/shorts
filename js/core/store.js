@@ -6,7 +6,7 @@ export const CHIPS = ['gaming', 'minecraft', 'football', 'basketball', 'comedy s
   'anime', 'music', 'dance', 'science', 'tech', 'animals', 'cats', 'dogs', 'satisfying', 'art', 'fashion', 'travel', 'fails', 'pranks',
   'movies', 'edits', 'asmr', 'life hacks', 'history', 'space'];
 
-const defaultSettings = () => ({ autoNext: false, why: true, safe: 'moderate', lang: 'auto', adv: 0.5, clean: true, breakMin: 0, saver: false });
+const defaultSettings = () => ({ autoNext: false, why: true, safe: 'moderate', lang: 'auto', adv: 0.5, clean: true, breakMin: 0, saver: false, langOnly: true });
 const defaults = () => ({
   key: '', w: {}, ch: {}, blocked: {}, seen: [], tok: {}, q: {}, quota: { day: '', used: 0 }, sound: false, seeds: [], cats: {},
   likes: [], saved: [], watched: [], subs: {}, subSeen: 0, stats: { day: '', count: 0, secs: 0, total: 0, totalSecs: 0 }, set: defaultSettings(),
@@ -23,6 +23,13 @@ function normalize() {
   S.stats = { ...d.stats, ...S.stats };
   Algo.init(S);
   if (!S.v2) { for (const k in S.w) S.w[k] = Math.max(-6, Math.min(6, S.w[k] * 0.5)); S.v2 = 1; }
+  // older history imports made every interest almost equally strong: sharpen once, and learn which words belong to which interest
+  if (S.histImported && !(S.mig >= 1)) {
+    Algo.sharpen(S);
+    Algo.buildContext(S, [...S.watched, ...S.likes].map(x => Algo.terms({ title: x.title })));
+    S.mig = 1; S.tok = {};
+    try { localStorage.removeItem('shortsfeed.pool'); } catch (e) { /* ignore */ }
+  }
   applyTuning();
 }
 try { Object.assign(S, JSON.parse(localStorage.getItem(SKEY) || '{}')); } catch (e) { /* start fresh */ }

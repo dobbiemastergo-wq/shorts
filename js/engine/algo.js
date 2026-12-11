@@ -18,7 +18,7 @@ const PRIOR = { e: 0, s: -0.6, l: -1.6 };
 const VALUE = { e: 1.0, l: 1.0, s: -1.2 };
 const MAXF = 4000;
 // tunable settings (tuned in simulation)
-const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, lr: 0.6, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nCap: 30, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5, crowd: 0.2, rcMul: 1, fresh: 0.2, evLost: 15, evGap: 0.5, evQuota: 0.6 };
+const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, lr: 0.6, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nCap: 30, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5, crowd: 0.2, rcMul: 1, fresh: 0.2, evLost: 15, evGap: 0.5, evQuota: 0.6, qDiv: 3 };
 const sig = z => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
@@ -59,6 +59,7 @@ function features(v) {
   for (const t of v.t) f.push(['w:' + t, tv]);
   if (v.cid) f.push(['c:' + v.cid, 1]);
   if (v.cat) f.push(['k:' + v.cat, xm]);
+  if (v.al) f.push(['g:' + v.al, xm]);    // audio language, so skipping a language teaches the feed
   f.push(['s:' + srcType(v), xm], ['d:' + durB(v.dur || 30), xm], ['p:' + popB(v.views), xm],
     ['a:' + ageB(v.pub), xm], ['r:' + likeB(v.likes, v.views), xm]);
   return (v._f = f);
@@ -237,6 +238,38 @@ function seedFromProfile(S, scale = 0.3) {
   for (const c in S.ch) if (S.ch[c] > 0) { const k = 'c:' + c; S.m.e[k] = Math.max(S.m.e[k] || 0, clamp(S.ch[c] * scale, -2, 2)); S.n[k] = Math.max(S.n[k] || 0, 2); }
 }
 
+/* ----- context: which bigger interest a word belongs to ("java", "farm", "smp" -> "minecraft") -----
+   Searching a bare word like "farm" finds farming videos; "minecraft farm" finds what you actually watch. */
+function buildContext(S, docs) {
+  const anchors = Object.entries(S.w).filter(([t, v]) => v > 1.5 && !t.includes(' ')).sort((a, b) => b[1] - a[1]).slice(0, 8).map(x => x[0]);
+  if (!anchors.length) return;
+  const n = {}, co = {};
+  for (const ts of docs) {
+    const set = new Set(ts);
+    for (const t of set) {
+      n[t] = (n[t] || 0) + 1;
+      for (const a of anchors) if (a !== t && set.has(a)) { const c = co[t] || (co[t] = {}); c[a] = (c[a] || 0) + 1; }
+    }
+  }
+  S.ctx = S.ctx || {};
+  for (const t in co) {
+    if ((n[t] || 0) < 3) continue;
+    // the broader interest (seen in more videos) this word mostly appears with
+    const best = Object.entries(co[t]).filter(([a]) => (n[a] || 0) > n[t] * 1.3).sort((x, y) => y[1] - x[1])[0];
+    if (best && best[1] / n[t] >= 0.45) S.ctx[t] = best[0]; else delete S.ctx[t];
+  }
+}
+/** Give a flat profile real contrast (old imports scaled everything close to the top). */
+function sharpen(S) {
+  const pos = Object.entries(S.w).filter(([, v]) => v > 0); if (!pos.length) return;
+  const max = Math.max(...pos.map(x => x[1]));
+  for (const [t, v] of pos) {
+    S.w[t] = max * Math.pow(v / max, 3);
+    const k = 'w:' + t;
+    if ((S.n[k] || 0) <= 3 && S.m.e[k] > 0) S.m.e[k] = clamp(S.w[t] * 0.35, 0, 2);   // only seeded, not learned yet
+  }
+}
+
 /* ----- explicit edits from the menu ----- */
 function dropTopic(S, t) { S.w[t] = -3; S.m.e['w:' + t] = -3; S.m.l['w:' + t] = -2; S.m.s['w:' + t] = 2; S.n['w:' + t] = 20; }
 function block(S, cid) { S.m.e['c:' + cid] = -5; S.m.s['c:' + cid] = 5; S.ch[cid] = -6; }
@@ -277,8 +310,12 @@ function plan(S, ctx, rnd = Math.random) {
   if (best === 'tr') { const cats = Object.entries(S.cats).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]); return { type: 'tr', cat: cats.length && rnd() < 0.7 ? softPick(cats, 1, rnd) : '' }; }
   if (best === 'x') return { type: 'x', q: exploreQuery(S, ctx, rnd) };
   const ws = Object.entries(S.w).filter(([, v]) => v > 0.3).sort((a, b) => b[1] - a[1]);
-  let q = softPick(ws, P.temp, rnd) || S.seeds[Math.floor(rnd() * S.seeds.length)] || 'funny';
-  if (rnd() < 0.25) { const b2 = softPick(ws, P.temp, rnd); if (b2 && b2 !== q && !q.includes(b2) && !b2.includes(q)) q += ' ' + b2; }
+  // temperature relative to your strongest interest: big profiles (e.g. from a history import) still favour the top
+  const qt = ws.length ? clamp(ws[0][1] / P.qDiv, 0.8, P.temp) : P.temp;
+  let q = softPick(ws, qt, rnd) || S.seeds[Math.floor(rnd() * S.seeds.length)] || 'funny';
+  const cx = S.ctx && S.ctx[q];
+  if (cx && !q.includes(cx)) q = cx + ' ' + q;                    // "farm" -> "minecraft farm"
+  else if (rnd() < 0.25) { const b2 = softPick(ws, P.temp, rnd); if (b2 && b2 !== q && !q.includes(b2) && !b2.includes(q)) q += ' ' + b2; }
   return { type: best, q };
 }
 function exploreQuery(S, ctx, rnd) {
@@ -304,5 +341,5 @@ function evict(pool, won, quotaFrac = 0) {
   return n;
 }
 
-const Algo = { P, evict, crowd, recency, terms, seedFromProfile, profile, init, features, predict, rank, update, labels, newSession, note, plan, dropTopic, block, durB, prune, bored };
+const Algo = { P, evict, buildContext, sharpen, crowd, recency, terms, seedFromProfile, profile, init, features, predict, rank, update, labels, newSession, note, plan, dropTopic, block, durB, prune, bored };
 export default Algo;

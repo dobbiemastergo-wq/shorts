@@ -336,6 +336,7 @@ function settings() {
   <label class="field"><span>Language of results</span><select id="sLang">
     <option value="auto">Same as this device</option><option value="any">Any language</option>
     <option value="en">English</option><option value="nl">Dutch</option><option value="de">German</option><option value="fr">French</option><option value="es">Spanish</option></select></label>
+  ${sw('sLangOnly', S.set.langOnly !== false, 'Only Shorts in that language', 'Hides Shorts whose audio or title is in another language.')}
   <div class="row"><button class="btn" id="sTopics">Change interests</button></div>
 
   <h3>Sync between devices</h3>
@@ -376,6 +377,7 @@ function settings() {
   $('sWhy').onchange = e => set('why', e.target.checked);
   $('sSafe').onchange = e => { set('safe', e.target.value); S.tok = {}; resetQueue(); };
   $('sLang').onchange = e => { set('lang', e.target.value); S.tok = {}; resetQueue(); };
+  $('sLangOnly').onchange = e => { set('langOnly', e.target.checked); resetQueue(); };
   $('sTopics').onclick = () => { close(); app.setup('topics'); };
   $('sKey').onclick = () => { close(); app.setup('key'); };
   $('sKeys').onclick = () => { $('keysModal').hidden = false; };

@@ -100,9 +100,10 @@ function learnSearches(text) {
   });
   const top = (o, n) => Object.entries(o).sort((a, b) => b[1] - a[1]).slice(0, n);
   const t0 = top(term, 1)[0], p0 = top(phrase, 1)[0];
-  for (const [k, v] of top(term, 150)) if ((S.w[k] ?? 0) > -1) S.w[k] = Math.max(S.w[k] || 0, 3.5 * Math.log1p(v) / Math.log1p(t0[1]));
+  for (const [k, v] of top(term, 150)) if ((S.w[k] ?? 0) > -1) S.w[k] = Math.max(S.w[k] || 0, 3.5 * Math.sqrt(v / t0[1]));
   // phrases you searched more than once become search queries of their own
-  for (const [k, v] of top(phrase, 40)) if (v >= 1.2 && (S.w[k] ?? 0) > -1) S.w[k] = Math.max(S.w[k] || 0, 3 * Math.log1p(v) / Math.log1p(p0[1]));
+  for (const [k, v] of top(phrase, 40)) if (v >= 1.2 && (S.w[k] ?? 0) > -1) S.w[k] = Math.max(S.w[k] || 0, 3 * Math.sqrt(v / p0[1]));
+  Algo.buildContext(S, qs.slice(0, 5000).map(q => Algo.terms({ title: q })));
   S.seeds = [...new Set([...S.seeds, ...top(term, 6).map(x => x[0])])].slice(-30);
   Algo.seedFromProfile(S, 0.3);
   save();
@@ -115,14 +116,15 @@ async function learnHistory(text, say) {
   const by = new Map();
   for (const x of items) { const o = by.get(x.id); if (o) o.n++; else by.set(x.id, { id: x.id, age: x.age, n: 1 }); }
   const uniq = [...by.values()].slice(0, 3000);
-  const term = {}, ch = {}, cat = {}, docs = {}; let done = 0;
+  const term = {}, ch = {}, cat = {}, docs = {}, termDocs = []; let done = 0;
   for (let i = 0; i < uniq.length; i += 50) {
     say('Learning from your history… ' + Math.min(100, Math.round(100 * (i + 50) / uniq.length)) + '%');
     const j = await api('videos', { part: 'snippet,contentDetails', id: uniq.slice(i, i + 50).map(b => b.id).join(','), maxResults: 50 }, 1);
     for (const it of j.items) {
       const b = by.get(it.id), d = dur(it.contentDetails.duration), isShort = d > 0 && d <= 180;
       const wt = (1 - 0.6 * b.age) * (isShort ? 1 : 0.45) * (1 + 0.5 * Math.min(b.n - 1, 4));   // recent, Shorts and rewatches count more
-      for (const t of Algo.terms({ title: it.snippet.title, tags: it.snippet.tags || [] })) { term[t] = (term[t] || 0) + wt; docs[t] = (docs[t] || 0) + 1; }
+      const ts = Algo.terms({ title: it.snippet.title, tags: it.snippet.tags || [] }); termDocs.push(ts);
+      for (const t of ts) { term[t] = (term[t] || 0) + wt; docs[t] = (docs[t] || 0) + 1; }
       ch[it.snippet.channelId] = (ch[it.snippet.channelId] || 0) + wt;
       cat[it.snippet.categoryId] = (cat[it.snippet.categoryId] || 0) + wt;
       if (isShort && !S.seen.includes(it.id)) S.seen.push(it.id);
@@ -132,14 +134,16 @@ async function learnHistory(text, say) {
   if (!done) throw new Error('YouTube returned no details for those videos.');
   const scale = (obj, max, keep, minDocs) => {
     const e = Object.entries(obj).filter(([k]) => !minDocs || docs[k] >= minDocs).sort((a, b) => b[1] - a[1]).slice(0, keep);
-    const top = e.length ? Math.log1p(e[0][1]) : 1;
-    return e.map(([k, v]) => [k, max * Math.log1p(v) / top]);
+    // square-root scale keeps real contrast: your main interest clearly outweighs words that only show up now and then
+    const top = e.length ? e[0][1] : 1;
+    return e.map(([k, v]) => [k, max * Math.sqrt(v / top)]);
   };
   for (const [k, v] of scale(term, 5, 300, 2)) S.w[k] = Math.max(S.w[k] || 0, v);
   for (const [k, v] of scale(ch, 3, 200)) if (!S.blocked[k]) S.ch[k] = Math.max(S.ch[k] || 0, v);
   for (const [k, v] of scale(cat, 2, 20)) S.cats[k] = Math.max(S.cats[k] || 0, v);
   S.seeds = [...new Set([...S.seeds, ...scale(term, 5, 12, 3).map(x => x[0])])].slice(-30);
+  Algo.buildContext(S, termDocs);
   Algo.seedFromProfile(S, 0.35);
-  S.histImported = Date.now(); save();
+  S.histImported = Date.now(); S.mig = Math.max(S.mig || 0, 1); save();
   return done;
 }

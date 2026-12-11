@@ -30,12 +30,12 @@ export async function details(ids, src) {
   // part=player with maxHeight returns the embed size, i.e. the video's shape: Shorts are vertical (or square)
   const j = await api('videos', { part: 'snippet,contentDetails,statistics,status,player', id: ids.join(','), maxResults: 50, maxHeight: 1000 }, 1);
   const shape = x => (x.player && x.player.embedWidth && x.player.embedHeight) ? x.player.embedWidth / x.player.embedHeight : 0;
-  return j.items.filter(x => x.status.embeddable && dur(x.contentDetails.duration) <= 180 && dur(x.contentDetails.duration) > 0 && shape(x) <= 1.1).map(x => {
+  return j.items.filter(x => x.status.embeddable && dur(x.contentDetails.duration) <= 180 && dur(x.contentDetails.duration) > 0 && shape(x) <= 1.1 && langOk(x.snippet)).map(x => {
     const st = x.statistics || {};
     const v = { id: x.id, title: x.snippet.title, ch: x.snippet.channelTitle, cid: x.snippet.channelId, cat: x.snippet.categoryId,
       tags: x.snippet.tags || [], views: +(st.viewCount || 0), likes: st.likeCount != null ? +st.likeCount : null, comments: st.commentCount != null ? +st.commentCount : null,
       pub: Date.parse(x.snippet.publishedAt) || 0, dur: dur(x.contentDetails.duration), src,
-      desc: (x.snippet.description || '').slice(0, 600) };
+      desc: (x.snippet.description || '').slice(0, 600), al: audioLang(x.snippet) };
     v.t = Algo.terms(v);
     return v;
   });
@@ -82,6 +82,22 @@ export async function checkKey(key) {
   catch (e) { S.key = old; throw e; }
 }
 
+/* ----- language filter: only Shorts in the language you chose (Settings → Language of results) ----- */
+const audioLang = sn => (sn.defaultAudioLanguage || sn.defaultLanguage || '').split('-')[0].toLowerCase();
+// scripts that are not used to write English/Dutch/German/French/Spanish: Indic, Arabic, Cyrillic, Thai, CJK, Hangul…
+const OTHER_SCRIPT = /[\u0400-\u04FF\u0600-\u06FF\u0750-\u077F\u0900-\u0DFF\u0E00-\u0E7F\u1100-\u11FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/g;
+const LATIN = new Set(['en', 'nl', 'de', 'fr', 'es', 'it', 'pt', 'pl', 'sv', 'da', 'no', 'fi', 'tr', 'id']);
+function langOk(sn) {
+  const want = lang();
+  if (!want || S.set.langOnly === false) return true;
+  const al = audioLang(sn);
+  if (al && al !== 'zxx' && al !== 'und' && al !== want) return false;            // audio marked as another language
+  if (LATIN.has(want)) {
+    const t = sn.title || '', n = (t.match(OTHER_SCRIPT) || []).length;
+    if (n >= 3 && n > t.replace(/\s/g, '').length * 0.2) return false;            // title mostly in another script
+  }
+  return true;
+}
 const lang = () => S.set.lang === 'any' ? '' : S.set.lang === 'auto' ? (navigator.language || 'en').split('-')[0] : S.set.lang;
 
 /** Channels a creator features on their channel page: "if you like them, try these". Cached for a week. */
