@@ -3,13 +3,14 @@ import { S, save, isLiked, addLike, removeLike } from '../core/store.js';
 import Algo from '../engine/algo.js';
 import { feed, at, learn, peek, hist, whyText, moreFrom, queueNext, refill } from '../core/feed.js';
 import * as player from './player.js';
-import { $, ICON, toast, thumb, ytUrl, compact } from './dom.js';
+import { $, ICON, toast, thumb, ytUrl, compact, ago } from './dom.js';
+import * as subs from '../core/subs.js';
 import { app } from './app.js';
 
 let cur = null, shownAt = 0, fails = 0, busy = false, progT = 0;
 const card = $('card'), stage = $('stage');
 
-const panelOpen = () => !$('drawer').hidden || !$('steerModal').hidden || !$('keysModal').hidden || !$('onb').hidden;
+const panelOpen = () => ['drawer', 'steerModal', 'keysModal', 'breakModal', 'onb'].some(id => !$(id).hidden) || (!$('cdrawer').hidden && !matchMedia('(min-width: 900px)').matches);
 
 function status(t) { const el = $('status'); el.textContent = t || ''; el.hidden = !t; }
 function setPaused(p) { app.paused = p; $('paused').hidden = !p; p ? player.pause() : player.resume(); }
@@ -42,6 +43,7 @@ export async function show(i) {
     const cover = $('cover'); cover.style.backgroundImage = `url("${thumb(v.id)}")`;
     if (player.cued() !== v.id) cover.classList.remove('off');
     render();
+    if (!$('cdrawer').hidden) app.openComments(v);
     player.play(v.id);
     const myId = v.id, t0 = Date.now();
     clearInterval(progT);
@@ -63,6 +65,10 @@ export async function show(i) {
 function render() {
   const v = cur;
   $('chan').textContent = v.ch ? '@' + v.ch.replace(/^@/, '') : '';
+  $('age').textContent = v.pub ? ago(v.pub) : '';
+  const sub = subs.isSub(v.cid);
+  $('bSub').hidden = !v.cid; $('bSub').classList.toggle('on', sub); $('bSub').textContent = sub ? 'Subscribed' : 'Subscribe';
+  $('comN').textContent = v.comments != null ? compact(v.comments) : 'Comments';
   $('title').textContent = v.title || '';
   $('title').classList.remove('open');
   $('why').textContent = S.set.why ? whyText(v) : '';
@@ -111,9 +117,25 @@ export async function share() {
     await navigator.clipboard.writeText(url); toast('Link copied');
   } catch (e) { if (e && e.name !== 'AbortError') toast(url); }
 }
+export function toggleSub() {
+  if (!cur || !cur.cid) return;
+  const v = cur;
+  if (subs.isSub(v.cid)) {
+    subs.unsubscribe(v.cid);
+    toast('Unsubscribed from ' + v.ch, { label: 'Undo', run: () => { subs.subscribe(v); render(); app.refreshChrome(); } });
+  } else {
+    subs.subscribe(v);
+    toast('Subscribed to ' + v.ch);
+    subs.refresh(1).then(() => app.refreshChrome());
+  }
+  render(); app.refreshChrome();
+}
+export const current = () => cur;
 export function toggleSound() { S.sound = !S.sound; save(); player.sound(); renderSound(); }
-export function playItem(item) { const i = queueNext(item); show(i); }
-app.playItem = playItem;
+export function playItem(item, fromSubs) { const i = queueNext(item, fromSubs); show(i); }
+/** Play a list next, in order (e.g. all new Shorts from your subscriptions). */
+export function playList(list) { if (!list.length) return; for (const x of [...list].reverse()) queueNext(x, true); show(feed.idx + 1); }
+app.playItem = playItem; app.playList = playList;
 export function togglePause() { if (cur) setPaused(!app.paused); }
 export function pauseForPanel(p) { if (!cur) return; if (p) { if (!app.paused) { setPaused(true); $('paused').hidden = true; app.pausedByPanel = true; } } else if (app.pausedByPanel) { app.pausedByPanel = false; setPaused(false); } }
 
@@ -184,6 +206,8 @@ prog.addEventListener('pointerup', () => { seeking = false; prog.classList.remov
 $('bLike').onclick = () => like();
 $('bNope').onclick = nope;
 $('bShare').onclick = share;
+$('bSub').onclick = toggleSub;
+$('bCom').onclick = () => cur && app.comments(cur);
 $('bSound').onclick = toggleSound;
 $('bPrev').onclick = prev;
 $('bNext').onclick = next;
@@ -200,7 +224,7 @@ $('chan').onclick = async () => {
 let shiftHeld = false;
 window.addEventListener('keydown', e => {
   if (e.target.closest('input,textarea,select') || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (e.key === 'Escape') { app.close(); return; }
+  if (e.key === 'Escape') { app.close(); app.closeComments(); return; }
   if (panelOpen() || !cur) return;
   const k = e.key.toLowerCase();
   if (k === 'arrowdown' || k === 'j') { e.preventDefault(); next(); }
@@ -210,6 +234,8 @@ window.addEventListener('keydown', e => {
   else if (k === 'arrowright') player.seek(player.time() + 5);
   else if (k === 'l') like();
   else if (k === 'n') nope();
+  else if (k === 'c') app.comments(cur);
+  else if (k === 'f') toggleSub();
   else if (k === 'm') toggleSound();
   else if (k === 's') share();
   else if (k === '/') { e.preventDefault(); app.steer(); }

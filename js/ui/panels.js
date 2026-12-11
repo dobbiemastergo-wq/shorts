@@ -3,12 +3,14 @@ import { S, save, quotaUsed, removeLike, replaceState, applyTuning, today } from
 import Algo from '../engine/algo.js';
 import { resetQueue } from '../core/feed.js';
 import { importHistory } from '../core/takeout.js';
+import * as subs from '../core/subs.js';
+import { comments as fetchComments } from '../core/youtube.js';
 import * as sync from '../core/sync.js';
 import { $, esc, thumb, ago, mins, compact, toast, ICON } from './dom.js';
 import { app } from './app.js';
 import { pauseForPanel } from './viewer.js';
 
-let tab = 'liked', likedShown = 60;
+let tab = 'subs', likedShown = 60;
 const drawer = $('drawer'), body = $('pbody');
 
 export function open(t) {
@@ -43,7 +45,7 @@ document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b
 
 function render() {
   document.querySelectorAll('[data-tab]').forEach(b => { b.classList.toggle('on', b.dataset.tab === tab); b.setAttribute('aria-selected', b.dataset.tab === tab); });
-  ({ liked, history, taste, settings })[tab]();
+  ({ subs: following, liked, history, taste, settings })[tab]();
 }
 
 /* ----- Liked ----- */
@@ -51,12 +53,84 @@ function tiles(list) {
   return `<div class="grid">${list.map(x => `<button class="tile" data-id="${esc(x.id)}">
     <img loading="lazy" alt="" src="${esc(thumb(x.id))}"><span class="tt">${esc(x.title)}</span><span class="tc">${esc(x.ch || '')}</span></button>`).join('')}</div>`;
 }
-function playFrom(list) {
+function playFrom(list, fromSubs) {
   body.querySelectorAll('.tile,[data-play]').forEach(b => b.onclick = () => {
     const it = list.find(x => x.id === (b.dataset.id || b.dataset.play)); if (!it) return;
-    close(); app.playItem(it);
+    close(); app.playItem(it, fromSubs);
   });
 }
+
+/* ----- Subscriptions ----- */
+function following() {
+  const list = subs.subList();
+  if (!list.length) {
+    body.innerHTML = empty('users', 'No subscriptions yet', 'Tap Subscribe next to a channel name to follow it. Its new Shorts show up here and in your feed.')
+      + `<div class="row center"><button class="btn" id="fImp">Import my YouTube subscriptions</button><input type="file" id="fFile" hidden accept=".zip,.csv,application/zip,text/csv"></div>
+      <p class="phint center" id="fMsg">From Google Takeout: the zip, or subscriptions.csv inside it.</p>`;
+    bindImport(); return;
+  }
+  const draw = () => {
+    if (tab !== 'subs') return;
+    const all = subs.items(), fresh = all.filter(subs.isNew);
+    body.innerHTML = `
+      <div class="subhead"><span class="phint">${list.length} channel${list.length === 1 ? '' : 's'}${fresh.length ? ` · <b class="hot">${fresh.length} new</b>` : ''}</span>
+        ${all.length ? `<button class="btn primary" id="fPlay">${ICON.play}${fresh.length ? 'Play new' : 'Play all'}</button>` : ''}</div>
+      ${all.length ? `<div class="grid">${all.slice(0, 90).map(x => `<button class="tile" data-id="${esc(x.id)}">
+        <img loading="lazy" alt="" src="${esc(thumb(x.id))}">${subs.isNew(x) ? '<span class="newtag">NEW</span>' : ''}
+        <span class="tt">${esc(x.title)}</span><span class="tc">${esc(x.ch || '')} · ${ago(x.pub)}</span></button>`).join('')}</div>`
+      : '<p class="phint">Checking for new Shorts…</p>'}
+      <h3>Channels</h3>
+      <div class="chips">${list.map(c => `<span class="chip static">${esc(c.name || 'Channel')}<button class="chipx" data-unsub="${esc(c.cid)}" aria-label="Unsubscribe from ${esc(c.name)}">${ICON.close}</button></span>`).join('')}</div>
+      <div class="row"><button class="btn" id="fImp">Import from YouTube</button><input type="file" id="fFile" hidden accept=".zip,.csv,application/zip,text/csv"></div>
+      <p class="phint" id="fMsg"></p>`;
+    playFrom(all, true);
+    if ($('fPlay')) $('fPlay').onclick = () => { const l = (fresh.length ? fresh : all).slice(0, 50); subs.markSeen(); close(); app.playList(l); };
+    body.querySelectorAll('[data-unsub]').forEach(b => b.onclick = () => { const c = b.dataset.unsub; const n = (S.subs[c] || {}).name; subs.unsubscribe(c); toast('Unsubscribed from ' + n); following(); app.refreshChrome(); });
+    bindImport();
+  };
+  draw();
+  subs.refresh(25).then(n => { if (n) { draw(); app.refreshChrome(); } });
+}
+function bindImport() {
+  $('fImp').onclick = () => $('fFile').click();
+  $('fFile').onchange = async () => {
+    const f = $('fFile').files[0]; if (!f) return; const m = $('fMsg');
+    try { const msg = await importHistory(f, t => m.textContent = t); toast(msg); resetQueue(); following(); app.refreshChrome(); }
+    catch (err) { m.textContent = err.message; }
+  };
+}
+
+/* ----- Comments (video keeps playing) ----- */
+const cdrawer = $('cdrawer'), cache = new Map();
+let commentsFor = null;
+export async function openComments(v) {
+  if (!v) return;
+  commentsFor = v.id;
+  cdrawer.hidden = false; requestAnimationFrame(() => cdrawer.classList.add('show')); document.body.classList.add('cmt');
+  $('cTitle').textContent = v.comments != null ? `${compact(v.comments)} comments` : 'Comments';
+  const cb = $('cbody');
+  if (!cache.has(v.id)) {
+    cb.innerHTML = '<p class="phint">Loading comments…</p>';
+    try { cache.set(v.id, await fetchComments(v.id)); } catch (e) { cb.innerHTML = `<p class="phint">Couldn’t load comments: ${esc(e.message)}</p>`; return; }
+  }
+  if (commentsFor !== v.id) return;
+  const list = cache.get(v.id);
+  cb.innerHTML = list === null ? empty('comment', 'Comments are off', 'The creator turned off comments for this Short.')
+    : !list.length ? empty('comment', 'No comments yet', 'Be the first on YouTube.')
+    : `<ul class="comments">${list.map(c => `<li><img alt="" loading="lazy" referrerpolicy="no-referrer" src="${esc(c.img)}" onerror="this.style.visibility='hidden'">
+        <div><small><b>${esc(c.a)}</b> · ${ago(c.at)}</small><p>${esc(c.t)}</p>
+        <small class="cl">${ICON.heart}${c.l ? compact(c.l) : ''}${c.r ? ` · ${c.r} repl${c.r === 1 ? 'y' : 'ies'}` : ''}</small></div></li>`).join('')}</ul>
+      <a class="btn wide" href="https://www.youtube.com/shorts/${esc(v.id)}" target="_blank" rel="noopener">Reply or see all on YouTube</a>`;
+}
+export function closeComments() {
+  if (cdrawer.hidden) return;
+  cdrawer.classList.remove('show'); commentsFor = null; document.body.classList.remove('cmt');
+  setTimeout(() => { if (!cdrawer.classList.contains('show')) cdrawer.hidden = true; }, 220);
+}
+app.comments = v => (cdrawer.hidden ? openComments(v) : closeComments());
+app.closeComments = closeComments;
+app.openComments = openComments;
+cdrawer.querySelectorAll('[data-cclose]').forEach(b => b.onclick = closeComments);
 function liked() {
   const L = S.likes;
   if (!L.length) { body.innerHTML = empty('heart', 'No likes yet', 'Double-tap a Short or tap the heart. Your likes collect here so you can watch them again.'); return; }
@@ -127,6 +201,9 @@ function settings() {
   ${sw('sAuto', S.set.autoNext, 'Play the next Short automatically', 'Off: Shorts loop until you swipe, like on YouTube.')}
   ${sw('sSound', S.sound, 'Start with sound on')}
   ${sw('sWhy', S.set.why, 'Show why each Short was picked')}
+  ${sw('sClean', S.set.clean, 'Hide YouTube’s labels on the video', 'Crops YouTube’s own title and buttons off the video edges. Turn off if videos look cut off.')}
+  <label class="field"><span>Break reminder</span><select id="sBreak">
+    <option value="0">Off</option><option value="15">After 15 minutes</option><option value="30">After 30 minutes</option><option value="60">After 1 hour</option></select></label>
   <h3>Feed</h3>
   <label class="field"><span>Safe search</span><select id="sSafe">
     <option value="none">Off</option><option value="moderate">Moderate</option><option value="strict">Strict</option></select></label>
@@ -143,8 +220,8 @@ function settings() {
   <p class="phint" id="sSyncMsg"></p>
 
   <h3>Teach it faster</h3>
-  <p class="phint">Import your YouTube watch history from Google Takeout (.zip, or the watch history file inside it). It’s read on this device.</p>
-  <div class="row"><button class="btn" id="sHist">Import watch history</button><input type="file" id="sFile" hidden accept=".zip,.json,.html,application/zip,application/json,text/html"></div>
+  <p class="phint">Import your YouTube watch history and subscriptions from Google Takeout (the .zip, or a file inside it). It’s read on this device.</p>
+  <div class="row"><button class="btn" id="sHist">Import watch history</button><input type="file" id="sFile" hidden accept=".zip,.json,.html,.csv,application/zip,application/json,text/html,text/csv"></div>
   <p class="phint" id="sHistMsg"></p>
 
   <h3>YouTube API</h3>
@@ -162,7 +239,9 @@ function settings() {
 
   <h3>Start over</h3>
   <div class="row"><button class="btn danger" id="sReset">Forget everything it learned</button></div>`;
-  $('sSafe').value = S.set.safe; $('sLang').value = S.set.lang;
+  $('sSafe').value = S.set.safe; $('sLang').value = S.set.lang; $('sBreak').value = String(S.set.breakMin || 0);
+  $('sClean').onchange = e => { S.set.clean = e.target.checked; save(); document.body.classList.toggle('clean', S.set.clean); };
+  $('sBreak').onchange = e => { S.set.breakMin = +e.target.value; save(); };
   const set = (k, v) => { S.set[k] = v; save(); };
   $('sAuto').onchange = e => set('autoNext', e.target.checked);
   $('sSound').onchange = e => { S.sound = e.target.checked; save(); };
@@ -183,7 +262,7 @@ function settings() {
   $('sHist').onclick = () => $('sFile').click();
   $('sFile').onchange = async () => {
     const f = $('sFile').files[0]; if (!f) return; const m = $('sHistMsg');
-    try { const n = await importHistory(f, t => m.textContent = t); m.textContent = `Learned from ${n} videos. Your feed is updated.`; resetQueue(); }
+    try { m.textContent = (await importHistory(f, t => m.textContent = t)) + ' Your feed is updated.'; resetQueue(); app.refreshChrome(); }
     catch (err) { m.textContent = err.message; }
   };
   $('sCopy').onclick = async () => {

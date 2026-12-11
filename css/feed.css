@@ -116,11 +116,37 @@
 
 /* big or zoomed-out screens: scale the controls with the screen so nothing looks tiny */
 @media (min-width: 900px) and (min-height: 1000px) {
+  :root { --z: 1.2; }
   .side, .rail, .navbtns, .info, .steerchip, .speedpill, .paused, .toast, .modal .box, .panel { zoom: 1.2; }
 }
 @media (min-width: 900px) and (min-height: 1250px) {
+  :root { --z: 1.45; }
   .side, .rail, .navbtns, .info, .steerchip, .speedpill, .paused, .toast, .modal .box, .panel { zoom: 1.45; }
 }
 @media (min-width: 900px) and (min-height: 1550px) {
+  :root { --z: 1.75; }
   .side, .rail, .navbtns, .info, .steerchip, .speedpill, .paused, .toast, .modal .box, .panel { zoom: 1.75; }
+}
+
+/* channel row: name, upload age, subscribe */
+.chanrow { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.age { font-size: 12.5px; color: #ffffffb3; }
+.age:empty { display: none; }
+.subbtn { padding: 5px 12px; border-radius: 999px; background: #fff; color: #0b0b0f; font-weight: 700; font-size: 12.5px; text-shadow: none; transition: background .15s, color .15s; }
+.subbtn:hover { background: #e6e6ee; }
+.subbtn.on { background: #ffffff26; color: #fff; backdrop-filter: blur(6px); }
+#tMenu { position: relative; }
+.dot { position: absolute; top: 9px; right: 9px; width: 9px; height: 9px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px #0008; }
+.nav .badge { margin-left: auto; min-width: 22px; padding: 1px 7px; border-radius: 999px; background: var(--accent); color: #fff; font: 700 11.5px/18px var(--font); font-style: normal; text-align: center; }
+
+/* "clean" mode: a landscape-shaped player, so YouTube's own title and buttons sit on the cropped-off edges */
+.stage { container-type: size; }
+.clean .pl iframe { inset: auto; top: 0; left: 50%; height: 100%; width: calc(100cqh * 16 / 9); max-width: none; transform: translateX(-50%); }
+
+/* desktop: comments open beside the video instead of over it */
+@media (min-width: 900px) {
+  .viewer { transition: padding .25s cubic-bezier(.2,.8,.2,1); }
+  body.cmt .viewer { padding-right: calc(420px * var(--z, 1)); }
+  body.cmt .navbtns { display: none; }
+  body.cmt .card { max-width: calc(100vw - 248px * var(--z, 1) - 420px * var(--z, 1) - 120px); }
 }

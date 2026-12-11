@@ -37,6 +37,7 @@ svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width:
 .btn.primary { background: var(--accent); border-color: transparent; color: #fff; }
 .btn.primary:hover { background: #ff5580; }
 .btn.danger { color: var(--bad); }
+a.btn { text-decoration: none; color: inherit; }
 .btn.wide { width: 100%; min-height: 50px; font-size: 16px; }
 .link { color: #ff7d9c; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
 .iconbtn { display: inline-grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; color: var(--text); transition: background .15s; }
@@ -68,7 +69,7 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
 
 /* toast */
 .toast { position: fixed; left: 50%; top: calc(14px + var(--safe-t)); z-index: 90; transform: translate(-50%, -140%); opacity: 0; visibility: hidden; transition: transform .25s cubic-bezier(.2,.9,.3,1.2), opacity .2s, visibility .25s;
-  display: flex; align-items: center; gap: 14px; max-width: min(92vw, 460px); padding: 11px 16px; border-radius: 999px;
+  display: flex; align-items: center; gap: 14px; max-width: min(92vw, 460px); padding: 11px 16px; border-radius: 18px;
   background: #f3f3f6; color: #0b0b0f; font-weight: 600; font-size: 14px; box-shadow: 0 10px 30px #0008; }
 .toast.on { transform: translate(-50%, 0); opacity: 1; visibility: visible; }
 .toast button { color: var(--accent); font-weight: 800; }
@@ -94,3 +95,6 @@ input::placeholder, textarea::placeholder { color: var(--faint); }
   .toast { top: auto; bottom: 28px; transform: translate(-50%, 140%); }
   .toast.on { transform: translate(-50%, 0); }
 }
+.box.center { text-align: center; }
+.bigicon { display: inline-grid; place-items: center; width: 60px; height: 60px; border-radius: 50%; background: #ff3d6e22; color: var(--accent); margin-bottom: 8px; }
+.bigicon svg { width: 30px; height: 30px; }

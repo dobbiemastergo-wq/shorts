@@ -132,9 +132,9 @@ function boost() {
     <div class="opt"><h3>Shorts you already love</h3>
       <textarea id="oLinks" placeholder="Paste YouTube Shorts links, one per line"></textarea>
       <p class="hint">In the YouTube app: Share → Copy link.</p></div>
-    <div class="opt"><h3>Your YouTube watch history</h3>
-      <p class="hint">The most accurate option. Download it from <a href="https://takeout.google.com" target="_blank" rel="noopener">Google Takeout</a>: Deselect all, tick YouTube, choose JSON under “Multiple formats”, and select only history. It’s read on this device.</p>
-      <label class="btn wide file">Choose file<input id="oFile" type="file" hidden accept=".zip,.json,.html,application/zip,application/json,text/html"></label>
+    <div class="opt"><h3>Your YouTube history and subscriptions</h3>
+      <p class="hint">The most accurate option. Download it from <a href="https://takeout.google.com" target="_blank" rel="noopener">Google Takeout</a>: Deselect all, tick YouTube, choose JSON under “Multiple formats”, and select history and subscriptions. It’s read on this device.</p>
+      <label class="btn wide file">Choose file<input id="oFile" type="file" hidden accept=".zip,.json,.html,.csv,application/zip,application/json,text/html,text/csv"></label>
       <p class="hint" id="oFileName"></p></div>
     <p class="err" id="oErr"></p>
     <button class="btn primary wide" id="oNext">Start scrolling</button>`);

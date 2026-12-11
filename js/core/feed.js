@@ -3,6 +3,7 @@ import Algo from '../engine/algo.js';
 import { S, save, quotaUsed, CHIPS, addWatched, addStats } from './store.js';
 import { details, fetchPlan } from './youtube.js';
 import { toast } from '../ui/dom.js';
+import * as subs from './subs.js';
 
 export const pool = [];          // candidates, unranked
 export const hist = [];          // shown this session, in order
@@ -35,6 +36,8 @@ export function refill(force) {
   lastFetch = Date.now();
   fetching = (async () => {
     try {
+      // new uploads from channels you follow go into the mix for free
+      for (const x of subs.recent(7)) if (!has(x.id) && !S.blocked[x.cid]) { const v = { ...x, src: 'sub', srcType: 'ch', srcKey: 'sub:' + x.cid }; v.t = Algo.terms(v); pool.push(v); }
       for (let tries = 0, max = pool.length < 10 || force ? 3 : 1; tries < max && (needMore() || force); tries++) {
         let p;
         if (feed.steer && (tries === 0 || Math.random() < 0.7)) p = { type: 'q', q: feed.steer.q };
@@ -117,8 +120,8 @@ export async function moreFrom(v) {
 }
 
 /** Play something from your library next. */
-export function queueNext(item) {
-  const v = { ...item, tags: [], src: 'library', rated: true, srcType: 'library', srcKey: 'library' };
+export function queueNext(item, fromSubs) {
+  const v = fromSubs ? { ...item, src: 'sub', srcType: 'ch', srcKey: 'sub:' + item.cid } : { ...item, tags: [], src: 'library', rated: true, srcType: 'library', srcKey: 'library' };
   v.t = Algo.terms(v);
   hist.splice(feed.idx + 1, 0, v);
   return feed.idx + 1;
@@ -129,6 +132,7 @@ export function resetQueue() { pool.length = 0; reserved = null; hist.length = M
 
 export function whyText(v) {
   if (v.src === 'library') return 'From your library';
+  if (v.src === 'sub') return 'New from a channel you subscribe to';
   if (feed.steer && steered(v)) return 'Steering: ' + feed.steer.q;
   if (v.explore) return 'Trying something new for you';
   if (v.why && v.why.length) return 'Because you like ' + v.why.join(', ');

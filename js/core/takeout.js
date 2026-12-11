@@ -2,6 +2,7 @@
 import Algo from '../engine/algo.js';
 import { S, save } from './store.js';
 import { api, dur } from './youtube.js';
+import { importCsv } from './subs.js';
 
 function parseHistory(text) {
   const out = [], t = text.trimStart();
@@ -26,10 +27,13 @@ function parseHistory(text) {
 }
 const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('Could not load the zip reader. Unzip the file and pick the watch history file instead.')); document.head.appendChild(s); });
 async function readFile(file, say) {
-  if (!/\.zip$/i.test(file.name) && !file.type.includes('zip')) return file.text();
+  if (/\.csv$/i.test(file.name)) return { text: '', csv: await file.text() };
+  if (!/\.zip$/i.test(file.name) && !file.type.includes('zip')) return { text: await file.text(), csv: '' };
   say('Opening zip…');
   if (!window.JSZip) await loadScript('https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js');
   const zip = await window.JSZip.loadAsync(file);
+  const csvF = Object.values(zip.files).find(f => !f.dir && /subscri|abonnement|abonnement|suscrip|iscrizion/i.test(f.name) && /\.csv$/i.test(f.name));
+  const csv = csvF ? await csvF.async('string') : '';
   const files = Object.values(zip.files).filter(f => !f.dir && /\.(json|html)$/i.test(f.name) && !/search|zoek|such|busca/i.test(f.name));
   let best = '', bestN = 0;
   for (const f of files) {
@@ -37,15 +41,24 @@ async function readFile(file, say) {
     const txt = await f.async('string'); const n = (txt.match(/watch\?v=/g) || []).length;
     if (n > bestN) { best = txt; bestN = n; }
   }
-  if (!bestN) throw new Error('No watch history found in that zip. Make sure "history" was included in the Takeout export.');
-  return best;
+  if (!bestN && !csv) throw new Error('No watch history or subscriptions found in that zip. Make sure "history" was included in the Takeout export.');
+  return { text: best, csv };
 }
 
-/** Returns how many videos it learned from. say(text) reports progress. */
+/** Import watch history and/or subscriptions. Returns a sentence saying what it learned. say(text) reports progress. */
 export async function importHistory(file, say) {
   if (!S.key) throw new Error('Add your API key first.');
-  say('Reading history…');
-  const items = parseHistory(await readFile(file, say));
+  say('Reading file…');
+  const { text, csv } = await readFile(file, say);
+  const subs = csv ? importCsv(csv) : 0;
+  const subMsg = subs ? `Added ${subs} subscription${subs === 1 ? '' : 's'}.` : '';
+  if (!text) { if (csv) return subMsg || 'Those subscriptions were already added.'; throw new Error('Nothing to import in that file.'); }
+  const videos = await learnHistory(text, say);
+  return `Learned from ${videos} videos. ${subMsg}`.trim();
+}
+
+async function learnHistory(text, say) {
+  const items = parseHistory(text);
   if (!items.length) throw new Error('No watched videos found in that file. Pick watch-history.html or watch-history.json.');
   const by = new Map();
   for (const x of items) { const o = by.get(x.id); if (o) o.n++; else by.set(x.id, { id: x.id, age: x.age, n: 1 }); }

@@ -18,7 +18,7 @@ const PRIOR = { e: 0, s: -0.6, l: -1.6 };
 const VALUE = { e: 1.0, l: 1.0, s: -1.2 };
 const MAXF = 4000;
 // tunable settings (tuned in simulation)
-const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, lr: 0.6, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nCap: 30, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5, crowd: 0.2, rcMul: 1 };
+const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, lr: 0.6, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nCap: 30, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5, crowd: 0.2, rcMul: 1, fresh: 0.2 };
 const sig = z => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
@@ -83,6 +83,13 @@ function crowd(v) {
   return clamp(r, -1.5, 1.5);
 }
 
+/* recency: new uploads get a small lift, very old ones a small dip (the learned a: feature can override it) */
+function recency(v) {
+  if (!v.pub) return 0;
+  const d = (Date.now() - v.pub) / 864e5;
+  return d < 1 ? 1 : d < 3 ? 0.8 : d < 7 ? 0.6 : d < 30 ? 0.3 : d < 365 ? 0 : -0.3;
+}
+
 /* fast topic/channel affinity (running reward per term), complements the slower model */
 function profile(S, v) {
   const tv = 1 / Math.sqrt(v.t.length + 1); let s = 0;
@@ -125,7 +132,7 @@ function rank(S, pool, sess, rnd = Math.random) {
     const fat = fatigue(sess, v);
     let s = explore
       ? 1.5 * p.unc + 0.3 * p.value - 0.5 * fat
-      : p.value + P.kappa * profile(S, v) + P.crowd * crowd(v) + beta * p.unc + gamma * sessionScore(sess, v) - phi * fat;
+      : p.value + P.kappa * profile(S, v) + P.crowd * crowd(v) + P.fresh * recency(v) + beta * p.unc + gamma * sessionScore(sess, v) - phi * fat;
     s += (rnd() - 0.5) * 0.15;                       // small tie-breaking noise
     v._p = p; v._s = s;
     if (s > bs) { bs = s; best = i; }
@@ -284,5 +291,5 @@ function exploreQuery(S, ctx, rnd) {
   return pool[Math.floor(rnd() * pool.length)] || 'funny';
 }
 
-const Algo = { P, crowd, terms, seedFromProfile, profile, init, features, predict, rank, update, labels, newSession, note, plan, dropTopic, block, durB, prune, bored };
+const Algo = { P, crowd, recency, terms, seedFromProfile, profile, init, features, predict, rank, update, labels, newSession, note, plan, dropTopic, block, durB, prune, bored };
 export default Algo;

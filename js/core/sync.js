@@ -5,7 +5,7 @@ import { S, save, hooks } from './store.js';
 const YKEY = 'shortsfeed.sync', GFILE = 'shorts-sync.json', GH = 'https://api.github.com/';
 export const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=Scroll%20sync';
 const SYNCED = ['key', 'w', 'ch', 'cats', 'q', 'blocked', 'seen', 'seeds', 'tok', 'v2', 'histImported', 'sound', 'updated',
-  'm', 'n', 'dq', 'sb', 'noSH', 'chf', 'likes', 'watched', 'stats', 'set'];
+  'm', 'n', 'dq', 'sb', 'noSH', 'chf', 'likes', 'watched', 'stats', 'set', 'subs', 'subSeen'];
 
 export let Y = {};
 try { Y = JSON.parse(localStorage.getItem(YKEY) || '{}'); } catch (e) { Y = {}; }
@@ -57,7 +57,8 @@ function mergeIn(R) {
   S.seen = [...new Set([...(R.seen || []), ...S.seen])].slice(-4000);
   S.seeds = [...new Set([...(localNewer ? S.seeds : R.seeds || []), ...(localNewer ? R.seeds || [] : S.seeds)])].slice(0, 40);
   S.tok = { ...(R.tok || {}), ...S.tok };
-  for (const k of ['m', 'n', 'dq', 'sb', 'set']) if (!localNewer && R[k]) S[k] = R[k];
+  for (const k of ['m', 'n', 'dq', 'sb', 'set', 'subs']) if (!localNewer && R[k]) S[k] = R[k];
+  S.subSeen = Math.max(S.subSeen || 0, R.subSeen || 0);
   S.noSH = { ...(R.noSH || {}), ...S.noSH }; S.chf = { ...(R.chf || {}), ...S.chf };
   S.likes = byId(S.likes, R.likes, 1000); S.watched = byId(S.watched, R.watched, 300);
   if (R.stats && (!S.stats || (R.stats.total || 0) > (S.stats.total || 0))) S.stats = R.stats;

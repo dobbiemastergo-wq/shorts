@@ -32,6 +32,15 @@ export async function details(ids, src) {
   });
 }
 
+/** Top comments for a video (1 unit). Returns null when comments are turned off. */
+export async function comments(id) {
+  try {
+    const j = await api('commentThreads', { part: 'snippet', videoId: id, order: 'relevance', maxResults: 30, textFormat: 'plainText' }, 1);
+    return j.items.map(x => { const c = x.snippet.topLevelComment.snippet;
+      return { a: c.authorDisplayName, img: c.authorProfileImageUrl, t: c.textDisplay, l: c.likeCount || 0, at: Date.parse(c.publishedAt) || 0, r: x.snippet.totalReplyCount || 0 }; });
+  } catch (e) { if (/disabled|forbidden/i.test(e.message)) return null; throw e; }
+}
+
 export async function checkKey(key) {
   const old = S.key; S.key = key;
   try { await api('videos', { part: 'id', chart: 'mostPopular', maxResults: 1, regionCode: region }, 1); }

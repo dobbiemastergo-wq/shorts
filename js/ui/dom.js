@@ -11,7 +11,9 @@ export function ago(t) {
   const m = Math.round((Date.now() - t) / 60000);
   if (m < 1) return 'just now'; if (m < 60) return m + ' min ago';
   const h = Math.round(m / 60); if (h < 24) return h + ' h ago';
-  const d = Math.round(h / 24); return d === 1 ? 'yesterday' : d + ' days ago';
+  const d = Math.round(h / 24); if (d < 2) return 'yesterday'; if (d < 14) return d + ' days ago';
+  if (d < 60) return Math.round(d / 7) + ' weeks ago'; if (d < 365) return Math.round(d / 30) + ' months ago';
+  const y = Math.round(d / 365); return y === 1 ? '1 year ago' : y + ' years ago';
 }
 export const mins = s => { const m = Math.round(s / 60); return m < 60 ? m + ' min' : (m / 60).toFixed(1).replace('.0', '') + ' h'; };
 
@@ -37,6 +39,8 @@ export const ICON = {
   steer: P('<circle cx="12" cy="12" r="8.5"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>'),
   trash: P('<path d="M5 7h14M10 7V5h4v2M7 7l1 13h8l1-13"/>'),
   back: P('<path d="M15 5l-7 7 7 7"/>'),
+  comment: P('<path d="M4.5 5.5h15v10.5h-8l-4.5 3.5v-3.5h-2.5z"/>'),
+  users: P('<circle cx="9" cy="8.5" r="3.2"/><path d="M3 19c.8-3.3 3.2-5 6-5s5.2 1.7 6 5"/><path d="M15.5 5.6a3.2 3.2 0 010 5.8M17.5 14.4c1.8.6 3 2.2 3.5 4.6"/>'),
   check: P('<path d="M5 12.5l4.5 4.5L19 7.5"/>'),
 };
 

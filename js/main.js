@@ -3,6 +3,7 @@ import { S, quotaUsed, CHIPS } from './core/store.js';
 import Algo from './engine/algo.js';
 import { feed, setSteer, clearSteer, pool, hist, sess } from './core/feed.js';
 import * as sync from './core/sync.js';
+import * as subs from './core/subs.js';
 import * as player from './ui/player.js';
 import * as viewer from './ui/viewer.js';
 import './ui/panels.js';
@@ -36,10 +37,14 @@ $('steerForm').onsubmit = e => { e.preventDefault(); steerTo($('steerIn').value)
 $('steerForm2').onsubmit = e => { e.preventDefault(); steerTo($('steerIn2').value); };
 $('steerX').onclick = () => { clearSteer(); refreshChrome(); toast('Back to your normal feed'); };
 $('tSteer').onclick = () => app.steer();
-$('tMenu').onclick = () => app.open('liked');
+$('tMenu').onclick = () => app.open(subs.newCount() ? 'subs' : undefined);
+document.body.classList.toggle('clean', S.set.clean !== false);
 
 /* ----- sidebar footer and steer chip ----- */
 function refreshChrome() {
+  const n = subs.newCount();
+  $('navBadge').hidden = !n; $('navBadge').textContent = n > 99 ? '99+' : n;
+  $('menuDot').hidden = !n;
   $('steerChip').hidden = !feed.steer;
   $('steerTxt').textContent = feed.steer ? feed.steer.q : '';
   const used = quotaUsed(), Y = sync.Y;
@@ -65,7 +70,24 @@ app.startFeed = async () => {
   $('status').hidden = false; $('status').textContent = 'Loading player…';
   await player.init({ playing: viewer.onPlaying, ended: viewer.onEnded, error: viewer.onError });
   viewer.show(0);
+  // check followed channels for new Shorts now and then (2 quota units per channel, each at most hourly)
+  setTimeout(() => subs.refresh(12).then(refreshChrome), 5000);
+  setInterval(() => { if (!document.hidden) subs.refresh(12).then(refreshChrome); }, 20 * 60000);
 };
+
+/* ----- break reminder ----- */
+let watchedFor = 0;
+setInterval(() => {
+  if (document.hidden || $('app').hidden || app.paused || !S.set.breakMin) return;
+  watchedFor += 10;
+  if (watchedFor < S.set.breakMin * 60) return;
+  watchedFor = 0;
+  viewer.pauseForPanel(true);
+  $('breakTitle').textContent = `You’ve been scrolling for ${S.set.breakMin >= 60 ? S.set.breakMin / 60 + ' hour' : S.set.breakMin + ' minutes'}`;
+  $('breakModal').hidden = false;
+}, 10000);
+$('breakGo').onclick = () => { $('breakModal').hidden = true; viewer.pauseForPanel(false); };
+$('breakStop').onclick = () => { $('breakModal').hidden = true; app.pausedByPanel = false; $('paused').hidden = false; toast('Paused. Tap the video when you’re back'); };
 
 (async () => {
   if (sync.Y.token) { try { await sync.sync(); } catch (e) { /* offline: carry on with local data */ } }

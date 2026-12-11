@@ -6,10 +6,10 @@ export const CHIPS = ['gaming', 'minecraft', 'football', 'basketball', 'comedy s
   'anime', 'music', 'dance', 'science', 'tech', 'animals', 'cats', 'dogs', 'satisfying', 'art', 'fashion', 'travel', 'fails', 'pranks',
   'movies', 'edits', 'asmr', 'life hacks', 'history', 'space'];
 
-const defaultSettings = () => ({ autoNext: false, why: true, safe: 'moderate', lang: 'auto', adv: 0.5 });
+const defaultSettings = () => ({ autoNext: false, why: true, safe: 'moderate', lang: 'auto', adv: 0.5, clean: true, breakMin: 0 });
 const defaults = () => ({
   key: '', w: {}, ch: {}, blocked: {}, seen: [], tok: {}, q: {}, quota: { day: '', used: 0 }, sound: false, seeds: [], cats: {},
-  likes: [], watched: [], stats: { day: '', count: 0, secs: 0, total: 0, totalSecs: 0 }, set: defaultSettings(),
+  likes: [], watched: [], subs: {}, subSeen: 0, stats: { day: '', count: 0, secs: 0, total: 0, totalSecs: 0 }, set: defaultSettings(),
 });
 
 /** The one state object. Never reassigned, so every module can import it directly. */

@@ -35,6 +35,7 @@
     </form>
     <nav class="nav" aria-label="Main">
       <button data-nav="feed" class="on"><span data-icon="home"></span>For you</button>
+      <button data-nav="subs"><span data-icon="users"></span>Subscriptions<i class="badge" id="navBadge" hidden></i></button>
       <button data-nav="liked"><span data-icon="heart"></span>Liked</button>
       <button data-nav="history"><span data-icon="clock"></span>History</button>
       <button data-nav="taste"><span data-icon="spark"></span>Your taste</button>
@@ -48,7 +49,7 @@
     <header class="topbar">
       <div class="brand"><span class="logo" aria-hidden="true"></span>Scroll</div>
       <button class="iconbtn" id="tSteer" aria-label="Steer your feed" data-icon="search"></button>
-      <button class="iconbtn" id="tMenu" aria-label="Menu" data-icon="menu"></button>
+      <button class="iconbtn" id="tMenu" aria-label="Menu" data-icon="menu"><i class="dot" id="menuDot" hidden></i></button>
     </header>
     <div class="steerchip" id="steerChip" hidden><span data-icon="steer"></span><span id="steerTxt"></span><button id="steerX" aria-label="Stop steering" data-icon="close"></button></div>
 
@@ -65,13 +66,14 @@
         <div class="speedpill" id="speed" hidden>2× speed</div>
         <div class="heartpop" id="heart" data-icon="heart"></div>
         <div class="info">
-          <button class="chan" id="chan"></button>
+          <div class="chanrow"><button class="chan" id="chan"></button><span class="age" id="age"></span><button class="subbtn" id="bSub">Subscribe</button></div>
           <p class="title" id="title"></p>
           <span class="why" id="why"></span>
         </div>
         <div class="progress" id="progress" aria-label="Seek"><div class="fill" id="pfill"></div></div>
         <div class="rail">
           <button class="rb" id="bLike" aria-label="Like" aria-pressed="false"><span data-icon="heart"></span><small id="likeN"></small></button>
+          <button class="rb" id="bCom" aria-label="Comments"><span data-icon="comment"></span><small id="comN">Comments</small></button>
           <button class="rb" id="bNope" aria-label="Not interested"><span data-icon="nope"></span><small>Not for me</small></button>
           <button class="rb" id="bShare" aria-label="Share"><span data-icon="share"></span><small>Share</small></button>
           <button class="rb" id="bSound" aria-label="Sound"><span data-icon="soundOff"></span><small id="soundTxt">Sound</small></button>
@@ -94,6 +96,7 @@
       <div class="grab" aria-hidden="true"></div>
       <h2 id="panelTitle" class="sr">Menu</h2>
       <div class="tabs" role="tablist">
+        <button role="tab" data-tab="subs">Subscriptions</button>
         <button role="tab" data-tab="liked">Liked</button>
         <button role="tab" data-tab="history">History</button>
         <button role="tab" data-tab="taste">Your taste</button>
@@ -102,6 +105,26 @@
       <button class="iconbtn" id="pClose" aria-label="Close" data-icon="close"></button>
     </div>
     <div class="pbody" id="pbody"></div>
+  </div>
+</div>
+
+<!-- Comments: a half-height sheet on phones (the video keeps playing above it), a side panel on computers -->
+<div class="drawer comments" id="cdrawer" hidden>
+  <div class="scrim" data-cclose></div>
+  <div class="panel" role="dialog" aria-modal="true" aria-labelledby="cTitle">
+    <div class="phead"><div class="grab" aria-hidden="true"></div><h2 id="cTitle">Comments</h2><button class="iconbtn" data-cclose aria-label="Close comments" data-icon="close"></button></div>
+    <div class="pbody" id="cbody"></div>
+  </div>
+</div>
+
+<!-- Break reminder -->
+<div class="modal" id="breakModal" hidden>
+  <div class="scrim"></div>
+  <div class="box center">
+    <span class="bigicon" data-icon="clock"></span>
+    <h3 id="breakTitle">Time for a break?</h3>
+    <p class="hint">You set a reminder in Settings. Your feed will be right here.</p>
+    <div class="row center"><button class="btn" id="breakStop">Take a break</button><button class="btn primary" id="breakGo">Keep watching</button></div>
   </div>
 </div>
 
@@ -128,6 +151,8 @@
       <dt><kbd>Space</kbd></dt><dd>Pause or play</dd>
       <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Back or forward 5 seconds</dd>
       <dt><kbd>L</kbd></dt><dd>Like</dd>
+      <dt><kbd>C</kbd></dt><dd>Comments</dd>
+      <dt><kbd>F</kbd></dt><dd>Subscribe to the channel</dd>
       <dt><kbd>N</kbd></dt><dd>Not for me</dd>
       <dt><kbd>M</kbd></dt><dd>Sound on or off</dd>
       <dt><kbd>S</kbd></dt><dd>Share</dd>
