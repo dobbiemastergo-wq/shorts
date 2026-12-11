@@ -44,7 +44,7 @@ async function fetchInto(p, front) {
 export function refill(force) {
   if (fetching) return fetching;
   if (quotaOut() || !navigator.onLine) {             // nothing to fetch with: still mix in followed channels' cached uploads
-    for (const x of subs.recent(14)) if (!has(x.id) && !S.blocked[x.cid]) { const v = { ...x, src: 'sub', srcType: 'ch', srcKey: 'sub:' + x.cid }; v.t = Algo.terms(v); pool.push(v); }
+    for (const x of subs.recent(14)) if (!has(x.id) && !S.blocked[x.cid]) { const v = { ...x, src: 'sub', keep: true, srcType: 'ch', srcKey: 'sub:' + x.cid }; v.t = Algo.terms(v); pool.push(v); }
     return Promise.resolve();
   }
   if (!force && (!needMore() || (pool.length >= 10 && Date.now() - lastFetch < 8000))) return Promise.resolve();
@@ -52,7 +52,7 @@ export function refill(force) {
   fetching = (async () => {
     try {
       // new uploads from channels you follow go into the mix for free
-      for (const x of subs.recent(7)) if (!has(x.id) && !S.blocked[x.cid]) { const v = { ...x, src: 'sub', srcType: 'ch', srcKey: 'sub:' + x.cid }; v.t = Algo.terms(v); pool.push(v); }
+      for (const x of subs.recent(7)) if (!has(x.id) && !S.blocked[x.cid]) { const v = { ...x, src: 'sub', keep: true, srcType: 'ch', srcKey: 'sub:' + x.cid }; v.t = Algo.terms(v); pool.push(v); }
       for (let tries = 0, max = pool.length < 10 || force ? 3 : 1; tries < max && (needMore() || force); tries++) {
         let p;
         if (feed.steer && (tries === 0 || Math.random() < 0.7)) p = { type: 'q', q: feed.steer.q };
@@ -81,7 +81,11 @@ function pick() {
     if (m.length) { const i = Algo.rank(S, m, sess); if (i >= 0) return pool.splice(pool.indexOf(m[i]), 1)[0]; }
   }
   const i = Algo.rank(S, pool, sess);
-  return i < 0 ? null : pool.splice(i, 1)[0];
+  if (i < 0) return null;
+  const v = pool.splice(i, 1)[0];
+  // drop candidates that keep losing, so fresh fetches that follow your current taste take their place
+  Algo.evict(pool, v, quotaUsed() / 10000);
+  return v;
 }
 /** Pick the next Short early so the player can load it in the background. */
 export function peek() {

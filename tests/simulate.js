@@ -4,6 +4,7 @@
 // Each user loves 3 of 25 topics, likes 4, is neutral on 6 and dislikes the rest, gets bored of
 // repeats, and after 300 Shorts their taste shifts (three neutral topics become favourites).
 // Score = average "appeal" of what was shown (higher is better).
+// The driver mirrors js/core/feed.js: skipping thins out Shorts from the same source, and losers get evicted.
 import Algo from '../js/engine/algo.js';
 
 const USERS = +process.argv[2] || 60;
@@ -58,9 +59,13 @@ function run(seed, mode) {
     const ix = mode === 'random' ? Math.floor(rnd() * pool.length) : Algo.rank(S, pool, sess, rnd);
     if (!pool.length) { log.push(0); continue; }
     const v = pool.splice(ix < 0 ? 0 : ix, 1)[0]; seen.add(v.id);
+    if (mode !== 'random') Algo.evict(pool, v, (quota % 10000) / 10000);
     Algo.note(sess, v);
     const o = behave(v);
-    if (mode !== 'random') Algo.update(S, v, { ...o, dur: v.dur }, sess);
+    if (mode !== 'random') {
+      const L = Algo.update(S, v, { ...o, dur: v.dur }, sess);
+      if (L.skip && v.srcKey) for (let i = pool.length - 1; i >= 0; i--) if (pool[i].srcKey === v.srcKey && rnd() < 0.4) pool.splice(i, 1);
+    }
     log.push(o.a);
   }
   const avg = (a, b) => log.slice(a, b).reduce((s, x) => s + x, 0) / (b - a);

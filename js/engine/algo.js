@@ -18,7 +18,7 @@ const PRIOR = { e: 0, s: -0.6, l: -1.6 };
 const VALUE = { e: 1.0, l: 1.0, s: -1.2 };
 const MAXF = 4000;
 // tunable settings (tuned in simulation)
-const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, lr: 0.6, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nCap: 30, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5, crowd: 0.2, rcMul: 1, fresh: 0.2 };
+const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, lr: 0.6, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nCap: 30, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5, crowd: 0.2, rcMul: 1, fresh: 0.2, evLost: 15, evGap: 0.5, evQuota: 0.6 };
 const sig = z => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
@@ -291,5 +291,18 @@ function exploreQuery(S, ctx, rnd) {
   return pool[Math.floor(rnd() * pool.length)] || 'funny';
 }
 
-const Algo = { P, crowd, recency, terms, seedFromProfile, profile, init, features, predict, rank, update, labels, newSession, note, plan, dropTopic, block, durB, prune, bored };
+/* Keep the candidate pool fresh: Shorts that keep losing the ranking are dropped, so new fetches (which follow
+   what you like now) take their place. Only while there is quota to spare. Call after each pick with the winner. */
+function evict(pool, won, quotaFrac = 0) {
+  for (const x of pool) x._lost = (x._lost || 0) + 1;
+  if (quotaFrac > P.evQuota || pool.length <= 12 || !won || won._s == null) return 0;
+  let n = 0;
+  for (let i = pool.length - 1; i >= 0; i--) {
+    const x = pool[i];
+    if (x._lost > P.evLost && x._s != null && x._s < won._s - P.evGap && !x.keep) { pool.splice(i, 1); n++; }
+  }
+  return n;
+}
+
+const Algo = { P, evict, crowd, recency, terms, seedFromProfile, profile, init, features, predict, rank, update, labels, newSession, note, plan, dropTopic, block, durB, prune, bored };
 export default Algo;
