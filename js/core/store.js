@@ -73,6 +73,21 @@ export function applyTuning() {
   Object.assign(Algo.P, { exP: 0.04 + 0.12 * a, beta: 0.2 + 0.4 * a, xFloor: 0.05 + 0.14 * a, exPB: 0.2 + 0.2 * a });
 }
 
+/** Forget what the feed learned (interests, model, search sources) but keep likes, saved, history, subscriptions,
+    hidden channels, stats and settings. Then rebuild a light starting point from the Shorts you liked. */
+export function resetInterests() {
+  for (const k of ['w', 'ch', 'cats', 'q', 'tok', 'sb', 'ctx', 'chf']) S[k] = {};
+  S.seeds = []; delete S.m; delete S.n; S.histImported = 0;
+  Algo.init(S);
+  const df = {};
+  for (const v of S.likes.slice(0, 200)) for (const t of Algo.terms(v)) df[t] = (df[t] || 0) + 1;
+  for (const [t, n] of Object.entries(df).filter(([, n]) => n >= 2).sort((a, b) => b[1] - a[1]).slice(0, 40)) S.w[t] = Math.min(3, 0.8 + 0.4 * n);
+  for (const v of S.likes.slice(0, 200)) if (v.cid && !S.blocked[v.cid]) S.ch[v.cid] = Math.min(2, (S.ch[v.cid] || 0) + 0.5);
+  for (const c of Object.keys(S.blocked)) { S.m.e['c:' + c] = -5; S.m.s['c:' + c] = 5; S.ch[c] = -6; }
+  Algo.seedFromProfile(S, 0.3);
+  save();
+}
+
 /* ----- library: likes and watch history ----- */
 const slim = v => ({ id: v.id, title: v.title, ch: v.ch, cid: v.cid, dur: v.dur || 0 });
 export const isLiked = id => S.likes.some(x => x.id === id);

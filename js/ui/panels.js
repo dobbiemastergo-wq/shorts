@@ -1,5 +1,5 @@
 // Panels: Liked, History, Your taste, Settings. A bottom sheet on phones, a side drawer on computers.
-import { S, save, quotaUsed, removeLike, toggleSaved, replaceState, applyTuning, today, dayKey } from '../core/store.js';
+import { S, save, quotaUsed, removeLike, toggleSaved, replaceState, applyTuning, today, dayKey, resetInterests } from '../core/store.js';
 import Algo from '../engine/algo.js';
 import { resetQueue } from '../core/feed.js';
 import { importHistory } from '../core/takeout.js';
@@ -299,6 +299,9 @@ function taste() {
   <div class="slider"><span>Focused</span><input type="range" id="adv" min="0" max="1" step="0.05" value="${adv}" aria-label="Exploration"><span>Adventurous</span></div>
   <h3>Add interests</h3>
   <form class="inline" id="addT"><input type="text" id="addTIn" placeholder="e.g. skateboarding" aria-label="New interest"><button class="btn">Add</button></form>
+  <h3>Wrong idea about you?</h3>
+  <p class="phint">Start the interests over. Your likes, saved Shorts, history and subscriptions stay; it restarts from what you liked and learns again as you swipe.</p>
+  <div class="row"><button class="btn danger" id="resetW">Reset interests</button></div>
   ${blocked.length ? `<h3>Hidden channels</h3><p class="phint">${blocked.length} channel${blocked.length === 1 ? '' : 's'} you marked “not for me”. <button class="link" id="unblock">Show them again</button></p>` : ''}`;
   wireWeek();
   body.querySelectorAll('[data-drop]').forEach(b => b.onclick = () => { Algo.dropTopic(S, b.dataset.drop); save(); resetQueue(); b.closest('li').remove(); toast('You won’t see much ' + b.dataset.drop + ' now'); });
@@ -307,6 +310,11 @@ function taste() {
     e.preventDefault(); const t = $('addTIn').value.trim().toLowerCase(); if (!t) return;
     S.w[t] = Math.max(S.w[t] || 0, 3); if (!S.seeds.includes(t)) S.seeds.push(t); Algo.seedFromProfile(S, 0.35); save(); resetQueue();
     toast('Added ' + t); taste();
+  };
+  $('resetW').onclick = e => {
+    if (!e.target.dataset.sure) { e.target.dataset.sure = 1; e.target.textContent = 'Tap again to reset interests'; return; }
+    resetInterests(); resetQueue(); taste();
+    toast('Interests reset. Swipe a bit and it learns again', { label: 'Import history', run: () => { tab = 'settings'; render(); setTimeout(() => $('sHist') && $('sHist').scrollIntoView({ block: 'center' }), 50); } });
   };
   if ($('unblock')) $('unblock').onclick = () => { for (const c of Object.keys(S.blocked)) { delete S.blocked[c]; S.m.e['c:' + c] = 0; S.m.s['c:' + c] = 0; S.ch[c] = 0; } save(); taste(); toast('Hidden channels can show up again'); };
 }
