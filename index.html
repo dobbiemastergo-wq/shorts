@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<meta name="theme-color" content="#000">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Scroll</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--acc:#ff3d6e;--ink:#fff;--dim:rgba(255,255,255,.62);--glass:rgba(20,20,24,.72)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;color:var(--ink);font:16px/1.45 Archivo,system-ui,sans-serif;overflow:hidden;overscroll-behavior:none}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer}
+.hide{display:none!important}
+/* onboarding */
+#setup{position:fixed;inset:0;overflow-y:auto;padding:max(28px,env(safe-area-inset-top)) 20px 40px;background:radial-gradient(120% 70% at 80% 0%,#3a0c1c,#000 60%)}
+#setup .in{max-width:520px;margin:0 auto}
+h1{font-size:44px;line-height:1.02;font-weight:800;margin:10px 0 8px;letter-spacing:-.02em}
+h1 span{color:var(--acc)}
+.lead{color:var(--dim);margin:0 0 26px}
+label{display:block;font-weight:600;margin:22px 0 8px}
+.hint{color:var(--dim);font-size:14px;margin:6px 0 0}
+.hint a{color:#fff}
+input[type=text],textarea{width:100%;font-size:16px;padding:13px 14px;border-radius:12px;border:1px solid #333;background:#111;outline:none}
+input:focus,textarea:focus{border-color:var(--acc)}
+textarea{min-height:84px;resize:vertical}
+.chips{display:flex;flex-wrap:wrap;gap:8px}
+.chip{border:1px solid #333;background:#111;border-radius:999px;padding:9px 14px;min-height:40px}
+.chip.on{background:var(--acc);border-color:var(--acc);font-weight:600}
+.go{width:100%;margin-top:28px;min-height:54px;border:0;border-radius:14px;background:var(--acc);font-weight:800;font-size:18px}
+.err{color:#ff8fa6;min-height:1.4em;margin-top:10px;font-size:14px}
+details{margin-top:14px;color:var(--dim);font-size:14px}
+details ol{padding-left:20px;margin:8px 0}
+/* feed */
+#feed{position:fixed;inset:0}
+#player,#feed iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
+#cover{position:absolute;inset:0;background:#000 center/cover no-repeat;transition:opacity .25s;pointer-events:none}
+#cover::after{content:"";position:absolute;inset:0;backdrop-filter:blur(18px);background:rgba(0,0,0,.35)}
+#cover.off{opacity:0}
+#touch{position:absolute;inset:0;touch-action:none}
+#stage{position:absolute;inset:0;transition:transform .22s ease}
+.info{position:absolute;left:14px;right:84px;bottom:calc(22px + env(safe-area-inset-bottom));pointer-events:none;text-shadow:0 1px 6px rgba(0,0,0,.7)}
+.info b{display:block;font-size:15px}
+.info p{margin:4px 0 0;font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.why{display:inline-block;margin-top:6px;font-size:12px;background:rgba(0,0,0,.45);border-radius:6px;padding:2px 7px;color:var(--dim)}
+.rail{position:absolute;right:10px;bottom:calc(26px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:14px;align-items:center}
+.rb{width:52px;height:52px;border-radius:50%;border:0;background:var(--glass);display:grid;place-items:center;backdrop-filter:blur(8px)}
+.rb svg{width:26px;height:26px;fill:none;stroke:#fff;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.rb.on svg{fill:var(--acc);stroke:var(--acc)}
+.rb small{display:block}
+#heart{position:absolute;left:50%;top:45%;width:110px;height:110px;margin:-55px;fill:var(--acc);opacity:0;transform:scale(.4);pointer-events:none}
+#heart.pop{animation:pop .7s ease}
+@keyframes pop{30%{opacity:1;transform:scale(1.1)}70%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(1.3) translateY(-30px)}}
+#paused{position:absolute;left:50%;top:50%;width:72px;height:72px;margin:-36px;border-radius:50%;background:rgba(0,0,0,.5);display:grid;place-items:center;pointer-events:none}
+#paused svg{width:34px;fill:#fff}
+#toast{position:absolute;left:50%;top:calc(18px + env(safe-area-inset-top));transform:translateX(-50%);background:var(--glass);padding:8px 14px;border-radius:999px;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;white-space:nowrap}
+#toast.on{opacity:1}
+#status{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:30px;color:var(--dim)}
+/* sheet */
+#sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);display:flex;align-items:flex-end}
+#sheet .pan{width:100%;max-height:85vh;overflow-y:auto;background:#121214;border-radius:20px 20px 0 0;padding:20px 18px calc(24px + env(safe-area-inset-bottom))}
+#sheet h2{margin:0 0 4px;font-size:22px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+.btn{min-height:44px;padding:0 16px;border-radius:12px;border:1px solid #333;background:#1c1c20}
+.btn.red{border-color:#5a1a28;color:#ff8fa6}
+.bar{height:6px;border-radius:3px;background:#2a2a2e;overflow:hidden;margin-top:6px}
+.bar i{display:block;height:100%;background:var(--acc)}
+.w{font-size:12px;opacity:.7;margin-left:4px}
+</style>
+</head>
+<body>
+
+<section id="setup" class="hide">
+ <div class="in">
+  <h1>Your feed,<br><span>your rules.</span></h1>
+  <p class="lead">Swipe through Shorts. Every swipe, rewatch, like and skip trains a recommender that lives only on this phone.</p>
+
+  <label for="key">YouTube Data API key</label>
+  <input id="key" type="text" autocomplete="off" spellcheck="false" placeholder="AIza…">
+  <details><summary>How to get a free key (3 minutes)</summary>
+   <ol>
+    <li>Open <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener">YouTube Data API v3</a> in Google Cloud and create a project if asked.</li>
+    <li>Press <b>Enable</b>.</li>
+    <li>Go to <b>Credentials → Create credentials → API key</b> and copy it here.</li>
+    <li>Optional: restrict the key to this site's address.</li>
+   </ol>
+   The free quota is about 100 searches a day, which is a few thousand Shorts.
+  </details>
+
+  <label>What are you into?</label>
+  <div class="chips" id="chips"></div>
+  <input id="custom" type="text" style="margin-top:10px" placeholder="Anything else, comma separated (e.g. f1, skateboarding)">
+
+  <label for="links">Shorts you already love <span style="font-weight:400;color:var(--dim)">(optional, best signal)</span></label>
+  <textarea id="links" placeholder="Paste YouTube Shorts links, one per line"></textarea>
+  <p class="hint">Share → Copy link from the YouTube app. A handful of links teaches it your taste instantly.</p>
+
+  <button class="go" id="start">Start scrolling</button>
+  <div class="err" id="err"></div>
+ </div>
+</section>
+
+<section id="feed" class="hide">
+ <div id="stage"><div id="player"></div><div id="cover"></div></div>
+ <div id="touch"></div>
+ <div id="status" class="hide"></div>
+ <div id="paused" class="hide"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></div>
+ <svg id="heart" viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.5-9.3C1.1 8.3 3.2 5 6.6 5c2 0 3.4 1.1 4.4 2.5C12 6.1 13.4 5 15.4 5c3.4 0 5.5 3.3 4.1 6.7C19.5 16.4 12 21 12 21z"/></svg>
+ <div class="info"><b id="ch"></b><p id="ti"></p><span class="why" id="why"></span></div>
+ <div class="rail">
+  <button class="rb" id="bLike" aria-label="Like"><svg viewBox="0 0 24 24"><path d="M12 21s-7.5-4.6-9.5-9.3C1.1 8.3 3.2 5 6.6 5c2 0 3.4 1.1 4.4 2.5C12 6.1 13.4 5 15.4 5c3.4 0 5.5 3.3 4.1 6.7C19.5 16.4 12 21 12 21z"/></svg></button>
+  <button class="rb" id="bNope" aria-label="Not interested"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg></button>
+  <button class="rb" id="bSound" aria-label="Sound"><svg viewBox="0 0 24 24"><path d="M4 9h4l5-4v14l-5-4H4z"/><path id="sw" d="M17 9l4 6M21 9l-4 6"/></svg></button>
+  <button class="rb" id="bMenu" aria-label="Menu"><svg viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
+ </div>
+ <div id="toast"></div>
+</section>
+
+<div id="sheet" class="hide"><div class="pan" id="pan"></div></div>
+
+<script>
+{
+const $=id=>document.getElementById(id);
+const SKEY='shortsfeed.v1', API='https://www.googleapis.com/youtube/v3/';
+const CHIPS=['gaming','minecraft','football','basketball','comedy skits','memes','cooking','street food','cars','fitness','anime','music','dance','science','tech','animals','cats','dogs','satisfying','art','fashion','travel','fails','pranks','movies','edits','asmr','life hacks','history','space'];
+const STOP=new Set('the a an and or of to in on for with is are was it this that my your you i me we our at by from be as so but not no yes how what why when who all just get got do does did can will new vs its out up off one more most best video videos short shorts ytshorts viral fyp foryou trending subscribe shortvideo shortsfeed tiktok reels funny official'.split(' '));
+
+let S;
+const fresh=()=>({key:'',w:{},ch:{},blocked:{},seen:[],tok:{},q:{},quota:{day:'',used:0},sound:false,seeds:[],cats:{}});
+try{S=Object.assign(fresh(),JSON.parse(localStorage.getItem(SKEY)||'{}'))}catch(e){S=fresh()}
+const save=()=>{try{S.seen=S.seen.slice(-4000);localStorage.setItem(SKEY,JSON.stringify(S))}catch(e){}};
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+(d.getMonth()+1)+'-'+d.getDate()};
+const spend=n=>{if(S.quota.day!==today())S.quota={day:today(),used:0};S.quota.used+=n;save()};
+const region=(navigator.language.split('-')[1]||'US').toUpperCase();
+
+/* ---------- API ---------- */
+async function api(path,params,cost){
+  const u=new URL(API+path);for(const k in params)u.searchParams.set(k,params[k]);u.searchParams.set('key',S.key);
+  spend(cost);
+  const r=await fetch(u);const j=await r.json();
+  if(j.error){const reason=(j.error.errors&&j.error.errors[0]&&j.error.errors[0].reason)||j.error.message;throw new Error(reason)}
+  return j;
+}
+const dur=s=>{const m=/PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?/.exec(s||'')||[];return(+m[1]||0)*3600+(+m[2]||0)*60+(+m[3]||0)};
+function terms(v){
+  const out=new Set();
+  const words=(v.title+' '+v.tags.slice(0,12).join(' ')).toLowerCase().normalize('NFKC').match(/[\p{L}\p{N}]+/gu)||[];
+  for(const w of words)if(w.length>2&&!STOP.has(w)&&!/^\d+$/.test(w))out.add(w);
+  for(const t of v.tags.slice(0,8)){const p=t.toLowerCase().trim();if(p.includes(' ')&&p.length<30&&!/short/.test(p))out.add(p)}
+  return[...out].slice(0,24);
+}
+async function details(ids,src){
+  if(!ids.length)return[];
+  const j=await api('videos',{part:'snippet,contentDetails,statistics,status',id:ids.join(','),maxResults:50},1);
+  return j.items.filter(x=>x.status.embeddable&&dur(x.contentDetails.duration)<=180&&dur(x.contentDetails.duration)>0).map(x=>{
+    const v={id:x.id,title:x.snippet.title,ch:x.snippet.channelTitle,cid:x.snippet.channelId,cat:x.snippet.categoryId,tags:x.snippet.tags||[],views:+(x.statistics.viewCount||0),dur:dur(x.contentDetails.duration),src};
+    v.t=terms(v);return v});
+}
+
+/* ---------- recommender ---------- */
+const pool=[];let fetching=false;
+const has=id=>S.seen.includes(id)||pool.some(v=>v.id===id)||hist.some(v=>v.id===id);
+function pickTerm(){
+  const e=Object.entries(S.w).filter(([k,v])=>v>0.3);
+  if(!e.length)return S.seeds[Math.floor(Math.random()*S.seeds.length)]||'funny';
+  e.sort((a,b)=>b[1]-a[1]);const top=e.slice(0,40);
+  const ex=top.map(([k,v])=>Math.exp(Math.min(v,8)/1.6)+(S.q[k]||0));
+  let r=Math.random()*ex.reduce((a,b)=>a+b,0);
+  for(let i=0;i<top.length;i++){r-=ex[i];if(r<=0)return top[i][0]}
+  return top[0][0];
+}
+function makeQuery(){
+  const r=Math.random();
+  if(r<0.12&&S.seeds.length)return S.seeds[Math.floor(Math.random()*S.seeds.length)];
+  if(r<0.18)return CHIPS[Math.floor(Math.random()*CHIPS.length)];
+  let a=pickTerm();
+  if(Math.random()<0.3){const b=pickTerm();if(b!==a&&!a.includes(b))a+=' '+b}
+  return a;
+}
+async function refill(){
+  if(fetching)return;fetching=true;
+  try{
+    let found=[];
+    for(let tries=0;tries<3&&found.length<8;tries++){
+      if(Math.random()<0.15){
+        const cats=Object.entries(S.cats).sort((a,b)=>b[1]-a[1]);
+        const p={part:'id',chart:'mostPopular',regionCode:region,maxResults:50};
+        if(cats.length&&Math.random()<0.6)p.videoCategoryId=cats[0][0];
+        try{const j=await api('videos',p,1);found=found.concat(await details(j.items.map(x=>x.id).filter(id=>!has(id)),'trending'))}catch(e){if(/quota|key/i.test(e.message))throw e}
+      }else{
+        const q=makeQuery();
+        const p={part:'id',type:'video',videoDuration:'short',videoEmbeddable:'true',maxResults:25,q:q+' #shorts',safeSearch:'moderate'};
+        if(S.tok[q])p.pageToken=S.tok[q];
+        const j=await api('search',p,100);
+        S.tok[q]=j.nextPageToken||'';
+        const ids=j.items.map(x=>x.id.videoId).filter(id=>id&&!has(id));
+        found=found.concat(await details(ids,q));
+      }
+    }
+    for(const v of found)if(!S.blocked[v.cid]&&!has(v.id))pool.push(v);
+    save();
+  }catch(e){
+    if(/quota/i.test(e.message))toast('Daily API quota used up, it resets at midnight Pacific');
+    else if(/key|API_KEY|forbidden/i.test(e.message)){toast('API key problem: '+e.message);}
+    else toast('Network hiccup, retrying…');
+    console.warn(e);
+  }finally{fetching=false}
+}
+function score(v){
+  let s=0,m=[];
+  for(const t of v.t){const w=S.w[t]||0;s+=w;if(w>0.4)m.push([t,w])}
+  s=s/Math.sqrt(v.t.length+1);
+  s+=1.4*(S.ch[v.cid]||0)+0.5*(S.cats[v.cat]||0)+0.12*Math.log10(v.views+10)+0.3*(S.q[v.src]||0);
+  const recent=hist.slice(-6).map(h=>h.cid);if(recent.includes(v.cid))s-=2;
+  m.sort((a,b)=>b[1]-a[1]);v.why=m.slice(0,3).map(x=>x[0]);
+  return s+(Math.random()-0.5)*1.2;
+}
+function next(){
+  if(!pool.length)return null;
+  let bi=0,bs=-1e9;for(let i=0;i<pool.length;i++){const s=score(pool[i]);if(s>bs){bs=s;bi=i}}
+  return pool.splice(bi,1)[0];
+}
+function learn(v,r){
+  r=Math.max(-4,Math.min(4,r));
+  const lr=0.35,k=1/Math.sqrt(v.t.length+1);
+  for(const key in S.w){S.w[key]*=0.997;if(Math.abs(S.w[key])<0.02)delete S.w[key]}
+  for(const t of v.t)S.w[t]=(S.w[t]||0)+lr*r*k*2;
+  S.ch[v.cid]=(S.ch[v.cid]||0)*0.98+lr*r*0.6;
+  S.cats[v.cat]=(S.cats[v.cat]||0)*0.99+lr*r*0.15;
+  if(v.src)S.q[v.src]=Math.max(-3,Math.min(3,(S.q[v.src]||0)+lr*r*0.3));
+  const keys=Object.keys(S.w);if(keys.length>600){keys.sort((a,b)=>Math.abs(S.w[a])-Math.abs(S.w[b]));keys.slice(0,keys.length-600).forEach(x=>delete S.w[x])}
+  save();
+}
+
+/* ---------- player ---------- */
+let P=null,ready=false,hist=[],idx=-1,cur=null,loops=0,shownAt=0,liked=false,tapT=null,lastTap=0,paused=false;
+function toast(t){const e=$('toast');e.textContent=t;e.classList.add('on');clearTimeout(e._t);e._t=setTimeout(()=>e.classList.remove('on'),2200)}
+function status(t){const e=$('status');e.textContent=t||'';e.classList.toggle('hide',!t)}
+function loadYT(){
+  return new Promise(res=>{window.onYouTubeIframeAPIReady=res;const s=document.createElement('script');s.src='https://www.youtube.com/iframe_api';document.head.appendChild(s)});
+}
+function setSoundIcon(){$('sw').style.display=S.sound?'none':'';$('bSound').classList.toggle('on',false)}
+function leave(){
+  if(!cur)return;
+  let t=0,d=cur.dur||1;try{t=P.getCurrentTime()||0;d=P.getDuration()||d}catch(e){}
+  const watched=loops*d+t,frac=watched/d,secs=(Date.now()-shownAt)/1000;
+  let r;
+  if(cur.nope)r=-4;
+  else if(secs<2&&frac<0.2)r=-1.2;
+  else r=(Math.min(frac,1)-0.45)*2.2+Math.min(loops,3)*0.8;
+  if(cur.liked)r+=2.2;
+  if(cur.rated)r*=0.4; // repeat visits count less
+  learn(cur,r);cur.rated=true;
+}
+async function show(i){
+  if(i<0)return;
+  leave();
+  while(i>=hist.length){
+    if(pool.length<6)refill();
+    let v=next();
+    if(!v){status('Finding Shorts for you…');await refill();v=next();if(!v){status('Nothing came back. Check your API key or try again later.');return}}
+    hist.push(v);S.seen.push(v.id);
+  }
+  status('');
+  const dir=i>idx?1:-1;idx=i;cur=hist[i];loops=0;shownAt=Date.now();paused=false;$('paused').classList.add('hide');
+  if(cur.rated&&dir<0)learn(cur,0.6);
+  const st=$('stage');st.style.transition='none';st.style.transform=`translateY(${dir*30}%)`;st.offsetHeight;st.style.transition='';st.style.transform='';
+  $('cover').style.backgroundImage=`url(https://i.ytimg.com/vi/${cur.id}/hqdefault.jpg)`;$('cover').classList.remove('off');
+  $('ch').textContent='@'+cur.ch;$('ti').textContent=cur.title;
+  $('why').textContent=cur.why&&cur.why.length?'Because you like '+cur.why.join(', '):(cur.src==='trending'?'Trending near you':'Exploring something new');
+  $('bLike').classList.toggle('on',!!cur.liked);
+  P.loadVideoById(cur.id);
+  if(S.sound){P.unMute();P.setVolume(100)}else P.mute();
+  if(pool.length<6)refill();
+}
+function onState(e){
+  if(e.data===YT.PlayerState.PLAYING)$('cover').classList.add('off');
+  if(e.data===YT.PlayerState.ENDED){loops++;P.seekTo(0);P.playVideo()}
+}
+function onErr(){toast('That one cannot play here, skipping');if(cur){cur.rated=true}setTimeout(()=>show(idx+1),300)}
+
+/* ---------- gestures ---------- */
+function like(){if(!cur)return;cur.liked=!cur.liked;$('bLike').classList.toggle('on',cur.liked);if(cur.liked){const h=$('heart');h.classList.remove('pop');h.offsetWidth;h.classList.add('pop')}}
+function togglePause(){if(!P)return;paused=!paused;paused?P.pauseVideo():P.playVideo();$('paused').classList.toggle('hide',!paused)}
+function unlockSound(){if(S.sound&&P){P.unMute();P.setVolume(100)}}
+let y0=0,t0=0;
+$('touch').addEventListener('touchstart',e=>{y0=e.touches[0].clientY;t0=Date.now()},{passive:true});
+$('touch').addEventListener('touchmove',e=>{const dy=e.touches[0].clientY-y0;$('stage').style.transition='none';$('stage').style.transform=`translateY(${dy*0.35}px)`},{passive:true});
+$('touch').addEventListener('touchend',e=>{
+  const dy=e.changedTouches[0].clientY-y0;$('stage').style.transition='';$('stage').style.transform='';
+  unlockSound();
+  if(Math.abs(dy)>50){dy<0?show(idx+1):show(idx-1);return}
+  tap();
+});
+$('touch').addEventListener('click',e=>{if(e.pointerType==='mouse'||e.detail&&!('ontouchstart'in window))tap()});
+function tap(){
+  const now=Date.now();
+  if(now-lastTap<300){clearTimeout(tapT);lastTap=0;if(!cur.liked)like();else{const h=$('heart');h.classList.remove('pop');h.offsetWidth;h.classList.add('pop')}return}
+  lastTap=now;tapT=setTimeout(togglePause,280);
+}
+let wheelLock=0;
+window.addEventListener('wheel',e=>{if($('feed').classList.contains('hide')||!$('sheet').classList.contains('hide'))return;if(Date.now()<wheelLock||Math.abs(e.deltaY)<20)return;wheelLock=Date.now()+600;e.deltaY>0?show(idx+1):show(idx-1)},{passive:true});
+window.addEventListener('keydown',e=>{
+  if($('feed').classList.contains('hide')||!$('sheet').classList.contains('hide'))return;
+  if(e.key==='ArrowDown'||e.key==='j')show(idx+1);else if(e.key==='ArrowUp'||e.key==='k')show(idx-1);
+  else if(e.key===' '){e.preventDefault();togglePause()}else if(e.key==='l')like();else if(e.key==='m')$('bSound').click();
+});
+$('bLike').onclick=like;
+$('bNope').onclick=()=>{if(!cur)return;cur.nope=true;S.blocked[cur.cid]=1;toast('Got it. Less like this, and no more @'+cur.ch);show(idx+1)};
+$('bSound').onclick=()=>{S.sound=!S.sound;save();setSoundIcon();if(S.sound){P.unMute();P.setVolume(100)}else P.mute()};
+
+/* ---------- menu ---------- */
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function menu(){
+  if(P&&!paused)togglePause();
+  const top=Object.entries(S.w).sort((a,b)=>b[1]-a[1]).slice(0,24);
+  const used=S.quota.day===today()?S.quota.used:0;
+  $('pan').innerHTML=`<h2>Your algorithm</h2>
+  <p class="hint">Tap a topic to stop seeing it. Watched ${S.seen.length} Shorts so far.</p>
+  <div class="chips" style="margin-top:12px">${top.map(([k,v])=>`<button class="chip" data-t="${esc(k)}">${esc(k)}<span class="w">${v.toFixed(1)}</span></button>`).join('')||'<span class="hint">Nothing learned yet. Keep scrolling.</span>'}</div>
+  <label>API quota today</label><div class="bar"><i style="width:${Math.min(100,used/100)}%"></i></div><p class="hint">${used.toLocaleString()} of 10,000 units</p>
+  <label>Backup</label><div class="row"><button class="btn" id="mCopy">Copy algorithm</button><button class="btn" id="mPaste">Restore from text</button></div>
+  <textarea id="mTxt" class="hide" style="margin-top:10px" placeholder="Paste a copied algorithm here"></textarea>
+  <label>Reset</label><div class="row"><button class="btn" id="mKey">Change API key or interests</button><button class="btn red" id="mReset">Forget everything</button></div>
+  <button class="go" id="mClose">Back to scrolling</button>`;
+  $('sheet').classList.remove('hide');
+  $('pan').querySelectorAll('[data-t]').forEach(b=>b.onclick=()=>{S.w[b.dataset.t]=-3;save();b.remove();pool.length=0;toast('Removed '+b.dataset.t)});
+  $('mCopy').onclick=async()=>{const {key,...rest}=S;try{await navigator.clipboard.writeText(JSON.stringify(rest));toast('Copied')}catch(e){$('mTxt').classList.remove('hide');$('mTxt').value=JSON.stringify(rest);$('mTxt').select()}};
+  $('mPaste').onclick=()=>{const t=$('mTxt');if(t.classList.contains('hide')){t.classList.remove('hide');t.focus();return}try{const o=JSON.parse(t.value);S=Object.assign(fresh(),o,{key:S.key});save();pool.length=0;toast('Restored')}catch(e){toast('That text is not a valid backup')}};
+  $('mKey').onclick=()=>{$('sheet').classList.add('hide');openSetup()};
+  $('mReset').onclick=e=>{if(e.target.dataset.sure){const k=S.key;S=fresh();S.key=k;save();location.reload()}else{e.target.dataset.sure=1;e.target.textContent='Tap again to wipe'}};
+  $('mClose').onclick=closeMenu;
+}
+function closeMenu(){$('sheet').classList.add('hide');if(paused)togglePause()}
+$('sheet').addEventListener('click',e=>{if(e.target.id==='sheet')closeMenu()});
+$('bMenu').onclick=menu;
+
+/* ---------- setup ---------- */
+const picked=new Set(S.seeds);
+function openSetup(){
+  $('feed').classList.add('hide');$('setup').classList.remove('hide');
+  $('key').value=S.key;
+  $('chips').innerHTML=CHIPS.map(c=>`<button class="chip${picked.has(c)?' on':''}" data-c="${esc(c)}">${esc(c)}</button>`).join('');
+  $('chips').querySelectorAll('.chip').forEach(b=>b.onclick=()=>{const c=b.dataset.c;picked.has(c)?picked.delete(c):picked.add(c);b.classList.toggle('on')});
+  $('custom').value=S.seeds.filter(s=>!CHIPS.includes(s)).join(', ');
+}
+$('start').onclick=async()=>{
+  const btn=$('start');$('err').textContent='';
+  const key=$('key').value.trim();if(!/^AIza[\w-]{30,}$/.test(key)){$('err').textContent='That does not look like an API key. It starts with AIza.';return}
+  const custom=$('custom').value.split(',').map(s=>s.trim().toLowerCase()).filter(Boolean);
+  const seeds=[...new Set([...picked,...custom])];
+  const ids=[...$('links').value.matchAll(/(?:shorts\/|v=|youtu\.be\/|embed\/)([\w-]{11})/g)].map(m=>m[1]);
+  if(!seeds.length&&!ids.length){$('err').textContent='Pick at least one interest or paste a link.';return}
+  btn.disabled=true;btn.textContent='Checking…';
+  S.key=key;
+  try{
+    await api('videos',{part:'id',chart:'mostPopular',maxResults:1,regionCode:region},1);
+    for(const s of seeds){if(!S.seeds.includes(s))S.w[s]=(S.w[s]||0)+3}
+    S.seeds=seeds;
+    if(ids.length){const vs=await details([...new Set(ids)].slice(0,50),'');vs.forEach(v=>{learn(v,3.5);S.seen.push(v.id)});$('links').value=''}
+    save();
+    $('setup').classList.add('hide');startFeed();
+  }catch(e){$('err').textContent='Google said: '+e.message+'. Check the key and that YouTube Data API v3 is enabled.'}
+  btn.disabled=false;btn.textContent='Start scrolling';
+};
+async function startFeed(){
+  $('feed').classList.remove('hide');setSoundIcon();
+  if(P){if(idx<0)show(0);else if(paused)togglePause();return}
+  status('Loading player…');
+  await loadYT();
+  P=new YT.Player('player',{width:'100%',height:'100%',playerVars:{playsinline:1,controls:0,rel:0,modestbranding:1,iv_load_policy:3,mute:1,autoplay:1,fs:0,disablekb:1},
+    events:{onReady:()=>{ready=true;show(0)},onStateChange:onState,onError:onErr}});
+}
+S.key&&(S.seeds.length||Object.keys(S.w).length)?startFeed():openSetup();
+}
+</script>
+</body>
+</html>
