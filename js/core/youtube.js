@@ -87,12 +87,16 @@ const audioLang = sn => (sn.defaultAudioLanguage || sn.defaultLanguage || '').sp
 // scripts that are not used to write English/Dutch/German/French/Spanish: Indic, Arabic, Cyrillic, Thai, CJK, Hangul…
 const OTHER_SCRIPT = /[\u0400-\u04FF\u0600-\u06FF\u0750-\u077F\u0900-\u0DFF\u0E00-\u0E7F\u1100-\u11FF\u3040-\u30FF\u3400-\u9FFF\uAC00-\uD7AF]/g;
 const LATIN = new Set(['en', 'nl', 'de', 'fr', 'es', 'it', 'pt', 'pl', 'sv', 'da', 'no', 'fi', 'tr', 'id']);
+// languages you understand: the one you picked, or (on "same as this device") your browser's languages plus English
+function allowedLangs() {
+  if (S.set.lang && S.set.lang !== 'auto' && S.set.lang !== 'any') return new Set([S.set.lang]);
+  return new Set(['en', ...(navigator.languages || [navigator.language || 'en']).map(l => l.split('-')[0].toLowerCase())]);
+}
 function langOk(sn) {
-  const want = lang();
-  if (!want || S.set.langOnly === false) return true;
-  const al = audioLang(sn);
-  if (al && al !== 'zxx' && al !== 'und' && al !== want) return false;            // audio marked as another language
-  if (LATIN.has(want)) {
+  if (S.set.lang === 'any' || S.set.langOnly === false) return true;
+  const ok = allowedLangs(), al = audioLang(sn);
+  if (al && al !== 'zxx' && al !== 'und' && !ok.has(al)) return false;            // audio marked as a language you don't speak
+  if ([...ok].every(l => LATIN.has(l))) {
     const t = sn.title || '', n = (t.match(OTHER_SCRIPT) || []).length;
     if (n >= 3 && n > t.replace(/\s/g, '').length * 0.2) return false;            // title mostly in another script
   }
