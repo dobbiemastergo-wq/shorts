@@ -33,24 +33,33 @@ export function stuckReason() {
   if (!navigator.onLine) return 'You’re offline. Connect to the internet and swipe again.';
   const why = explainError(lastApiError); if (why) return why;
   if (lastCrash) return `Something went wrong in the app: “${lastCrash.message}”. Please send a screenshot of this to Claude. Swipe to try again.`;
-  const d = lastDiag, f = lastFilter;
-  if (d) {
-    const parts = [];
-    if (d.seen) parts.push(`${d.seen} already seen`);
-    if (f) for (const [k, label] of [['lang', 'in another language'], ['wide', 'not vertical'], ['long', 'longer than 3 minutes'], ['embed', 'not playable outside YouTube']]) if (f[k]) parts.push(`${f[k]} ${label}`);
-    return `The last search (“${d.q}”) found ${d.found} videos, but none could be shown${parts.length ? ': ' + parts.join(', ') : ''}. Swipe to try again.`;
+  if (tried.length) {
+    const lines = tried.slice(-4).map(d => {
+      const parts = [];
+      if (d.seen) parts.push(`${d.seen} already seen`);
+      if (d.f) for (const [k, label] of [['lang', 'other language'], ['wide', 'not vertical'], ['long', 'too long'], ['embed', 'not embeddable']]) if (d.f[k]) parts.push(`${d.f[k]} ${label}`);
+      return `“${d.q}”: ${d.found} found${parts.length ? ' (' + parts.join(', ') + ')' : ''}`;
+    });
+    const uniq = [...new Set(lines)];
+    return `Couldn’t find Shorts to show. Tried ${uniq.join('; ')}${uniq.length < lines.length ? ` (${lines.length} times)` : ''}. Swipe to try again.`;
   }
   return 'Nothing came back. Check your connection or API key, then swipe to try again.';
 }
 
-let lastDiag = null, lastCrash = null;
+const SRC_NAME = { tr: 'trending', ch: 'a channel', rc: 'similar channels' };
+let tried = [], lastCrash = null;
 async function fetchInto(p, front) {
   const r = await fetchPlan(p);
   const fresh = r.ids.filter(id => !has(id));
-  lastDiag = { q: p.q || p.cid || p.type, found: r.ids.length, seen: r.ids.length - fresh.length };
+  const d = { q: p.q || SRC_NAME[p.type] || p.type, found: r.ids.length, seen: r.ids.length - fresh.length, f: null };
   const vs = await details(fresh.slice(0, 50), r.key);
-  for (const v of vs) if (!S.blocked[v.cid] && !has(v.id)) { v.srcType = p.type; v.srcKey = r.key; front ? pool.unshift(v) : pool.push(v); }
-  return vs.length;
+  d.f = fresh.length ? lastFilter : null;
+  let n = 0;
+  for (const v of vs) if (!S.blocked[v.cid] && !has(v.id)) { v.srcType = p.type; v.srcKey = r.key; front ? pool.unshift(v) : pool.push(v); n++; }
+  // a source that brings nothing back counts as a miss, so the planner stops wasting quota on it
+  if (!n) { const sb = S.sb[p.type] || (S.sb[p.type] = { a: 1, b: 1 }); sb.b += 1; }
+  tried.push(d); if (tried.length > 6) tried.shift();
+  return n;
 }
 
 /** Top up the pool. force = ignore the rate limit (used when the pool is empty or when steering). */
@@ -74,6 +83,13 @@ export function refill(force) {
         await fetchInto(p);
         force = false;
       }
+      // still nothing to show: fall back to a plain search for your strongest interest
+      if (!pool.length) {
+        const top = Object.entries(S.w).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 5).map(x => x[0]);
+        const q = top[Math.floor(Math.random() * top.length)] || S.seeds[0] || CHIPS[Math.floor(Math.random() * CHIPS.length)];
+        await fetchInto({ type: 'q', q });
+      }
+      if (pool.length) tried = [];
       if (pool.length > 160) { pool.sort((a, b) => (b._s ?? 0) - (a._s ?? 0)); pool.length = 120; }
       save(true); persist();
     } catch (e) {
