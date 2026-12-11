@@ -278,13 +278,16 @@ async function show(i){
   $('ch').textContent='@'+cur.ch;$('ti').textContent=cur.title;
   $('why').textContent=cur.why&&cur.why.length?'Because you like '+cur.why.join(', '):(cur.src==='trending'?'Trending near you':'Exploring something new');
   $('bLike').classList.toggle('on',!!cur.liked);
-  P.loadVideoById(cur.id);
+  P.loadVideoById({videoId:cur.id,suggestedQuality:'hd1080'});
+  clearInterval(coverT);const myId=cur.id,t0=Date.now();
+  coverT=setInterval(()=>{let t=0;try{t=P.getCurrentTime()}catch(e){}
+    if(cur.id!==myId||t>0.15||Date.now()-t0>3000){$('cover').classList.add('off');clearInterval(coverT)}},200);
   if(S.sound){P.unMute();P.setVolume(100)}else P.mute();
   if(needMore())refill();
 }
-let fails=0;
+let fails=0,coverT=0;
 function onState(e){
-  if(e.data===YT.PlayerState.PLAYING){$('cover').classList.add('off');fails=0}
+  if(e.data===YT.PlayerState.PLAYING){$('cover').classList.add('off');fails=0;try{P.setPlaybackQuality('hd1080')}catch(_){}}
   if(e.data===YT.PlayerState.ENDED){loops++;P.seekTo(0);P.playVideo()}
 }
 function onErr(e){
