@@ -1,6 +1,6 @@
 // Service worker: makes the site installable and lets the app shell open without a connection.
 // Network first (so updates show up straight away), the cached copy only when offline.
-const CACHE = 'scroll-shell-v1';
+const CACHE = 'drift-shell-v1';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil((async () => {
   for (const k of await caches.keys()) if (k !== CACHE) await caches.delete(k);

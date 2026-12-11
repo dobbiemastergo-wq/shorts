@@ -3,7 +3,7 @@ import Algo from '../engine/algo.js';
 import { S, save, hooks } from './store.js';
 
 const YKEY = 'shortsfeed.sync', GFILE = 'shorts-sync.json', GH = 'https://api.github.com/';
-export const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=Scroll%20sync';
+export const TOKEN_URL = 'https://github.com/settings/tokens/new?scopes=gist&description=Drift%20sync';
 const SYNCED = ['key', 'w', 'ch', 'cats', 'q', 'blocked', 'seen', 'seeds', 'tok', 'v2', 'histImported', 'sound', 'updated',
   'm', 'n', 'dq', 'sb', 'noSH', 'chf', 'likes', 'saved', 'watched', 'stats', 'set', 'subs', 'subSeen'];
 
@@ -41,7 +41,7 @@ async function readRemote() {
 }
 async function writeRemote() {
   const data = {}; for (const k of SYNCED) data[k] = S[k];
-  const body = JSON.stringify({ description: 'Scroll sync (private data for your Shorts feed)', files: { [GFILE]: { content: JSON.stringify(data) } } });
+  const body = JSON.stringify({ description: 'Drift sync (private data for your Shorts feed)', files: { [GFILE]: { content: JSON.stringify(data) } } });
   if (Y.gist) await gh('gists/' + Y.gist, { method: 'PATCH', body, keepalive: body.length < 60000 });
   else { const g = await gh('gists', { method: 'POST', body: body.replace(/^\{/, '{"public":false,') }); Y.gist = g.id; }
 }

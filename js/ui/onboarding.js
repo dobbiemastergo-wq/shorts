@@ -72,7 +72,7 @@ function key() {
     <p class="err" id="oErr"></p>
     <button class="btn primary wide" id="oNext">${single ? 'Save' : 'Continue'}</button>
     ${single ? '' : `<div class="or"><span>or</span></div>
-    <details class="how"><summary>Already using Scroll on another device?</summary>
+    <details class="how"><summary>Already using Drift on another device?</summary>
       <p>Paste your GitHub sync token and everything comes over: key, likes and your algorithm.</p>
       <input id="oTok" type="text" autocomplete="off" spellcheck="false" placeholder="ghp_…">
       <button class="btn wide" id="oSync">Bring my feed over</button></details>`}`);

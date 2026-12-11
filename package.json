@@ -1,5 +1,5 @@
 {
-  "name": "scroll-shorts",
+  "name": "drift",
   "private": true,
   "type": "module",
   "description": "A Shorts feed with its own on-device recommender. Static site: no build step.",

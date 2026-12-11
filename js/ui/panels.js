@@ -319,9 +319,9 @@ function settings() {
   const inst = installState();
   body.innerHTML = `
   ${inst === 'installed' ? '' : `<h3>App</h3>
-  ${inst === 'prompt' ? `<p class="phint">Put Scroll on your home screen or desktop. It opens full screen, like an app.</p><div class="row"><button class="btn primary" id="sInstall">${ICON.download}Install app</button></div>`
-    : inst === 'ios' ? '<p class="phint">To put Scroll on your home screen: tap the Share button in Safari, then <b>Add to Home Screen</b>. It opens full screen, like an app.</p>'
-    : '<p class="phint">To install Scroll as an app, use your browser’s menu: <b>Install app</b> or <b>Add to Home screen</b>.</p>'}`}
+  ${inst === 'prompt' ? `<p class="phint">Put Drift on your home screen or desktop. It opens full screen, like an app.</p><div class="row"><button class="btn primary" id="sInstall">${ICON.download}Install app</button></div>`
+    : inst === 'ios' ? '<p class="phint">To put Drift on your home screen: tap the Share button in Safari, then <b>Add to Home Screen</b>. It opens full screen, like an app.</p>'
+    : '<p class="phint">To install Drift as an app, use your browser’s menu: <b>Install app</b> or <b>Add to Home screen</b>.</p>'}`}
   <h3>Playback</h3>
   ${sw('sAuto', S.set.autoNext, 'Play the next Short automatically', 'Off: Shorts loop until you swipe, like on YouTube.')}
   ${sw('sSound', S.sound, 'Start with sound on')}

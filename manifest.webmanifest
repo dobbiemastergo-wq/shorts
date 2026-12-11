@@ -1,7 +1,7 @@
 {
-  "name": "Scroll",
-  "short_name": "Scroll",
-  "description": "A Shorts feed with its own recommender that learns from every swipe.",
+  "name": "Drift",
+  "short_name": "Drift",
+  "description": "Drift: a Shorts feed with its own recommender that learns from every swipe.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
