@@ -9,9 +9,7 @@
    - Short-term session interest + fatigue/diversity penalties (Kuaishou FRec, YouTube DPP diversity).
    - Exploration: uncertainty bonus on unfamiliar topics/channels, more of it when you keep skipping,
      and Thompson sampling over candidate sources (Chapelle & Li; Google "value of exploration").
-   Pure logic, no DOM: the page calls it, and it can be simulated in Node. */
-(function (root) {
-'use strict';
+   Pure logic, no DOM: the page calls it, and tests/simulate.js runs it against simulated users. */
 const STOP = new Set(('the a an and or of to in on for with is are was it this that my your you i me we our at by from be as so but not no yes how what why when who all just get got do does did can will new vs its out up off one more most best video videos short shorts ytshorts viral fyp foryou trending subscribe shortvideo shortsfeed tiktok reels funny official '
   + 'het een van met voor niet zijn wat als maar ook nog naar dit deze hoe wie waarom mijn jij wij zij bij uit door over tot dan aan der die das und ist ich nicht ein eine los las del que por para con una').split(' '));
 
@@ -20,7 +18,7 @@ const PRIOR = { e: 0, s: -0.6, l: -1.6 };
 const VALUE = { e: 1.0, l: 1.0, s: -1.2 };
 const MAXF = 4000;
 // tunable settings (tuned in simulation)
-const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, lr: 0.6, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nCap: 30, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002 };                      // features kept per head
+const P = { beta: 0.4, betaB: 0.9, gamma: 0.45, phi: 1, phiB: 1.6, exP: 0.1, exPB: 0.3, lr: 0.6, sDecay: 0.7, xFloor: 0.12, trMul: 0.6, chMul: 1.1, temp: 2.5, jac: 1.6, chFat: 1.0, enjoyFat: 0.3, boredN: 3, nCap: 30, nDecay: 1, wDecay: 0, kappa: 0.15, xw: 1, xm: 0.3, l2m: 0.002, steer: 2.5 };
 const sig = z => 1 / (1 + Math.exp(-Math.max(-30, Math.min(30, z))));
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 
@@ -89,7 +87,9 @@ function newSession() { return { t: {}, c: {}, recent: [], skips: 0, n: 0 }; }
 function sessionScore(sess, v) {
   const tv = 1 / Math.sqrt(v.t.length + 1); let s = 0;
   for (const t of v.t) s += (sess.t[t] || 0) * tv;
-  return clamp(s + 0.5 * (sess.c[v.cid] || 0), -3, 3);
+  s = clamp(s + 0.5 * (sess.c[v.cid] || 0), -3, 3);
+  if (sess.boost && sess.boost.size && v.t.some(t => sess.boost.has(t))) s += P.steer;
+  return s;
 }
 function jacc(a, b) { if (!a.length || !b.length) return 0; const B = new Set(b); let i = 0; for (const x of a) if (B.has(x)) i++; return i / (a.length + b.length - i); }
 function fatigue(sess, v) {
@@ -276,6 +276,4 @@ function exploreQuery(S, ctx, rnd) {
 }
 
 const Algo = { P, terms, seedFromProfile, profile, init, features, predict, rank, update, labels, newSession, note, plan, dropTopic, block, durB, prune, bored };
-root.Algo = Algo;
-if (typeof module !== 'undefined') module.exports = Algo;
-})(typeof window !== 'undefined' ? window : globalThis);
+export default Algo;

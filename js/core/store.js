@@ -1,0 +1,65 @@
+// Everything the app remembers, saved in this browser (and synced, see sync.js).
+import Algo from '../engine/algo.js';
+
+export const SKEY = 'shortsfeed.v1';
+export const CHIPS = ['gaming', 'minecraft', 'football', 'basketball', 'comedy skits', 'memes', 'cooking', 'street food', 'cars', 'fitness',
+  'anime', 'music', 'dance', 'science', 'tech', 'animals', 'cats', 'dogs', 'satisfying', 'art', 'fashion', 'travel', 'fails', 'pranks',
+  'movies', 'edits', 'asmr', 'life hacks', 'history', 'space'];
+
+const defaultSettings = () => ({ autoNext: false, why: true, safe: 'moderate', lang: 'auto', adv: 0.5 });
+const defaults = () => ({
+  key: '', w: {}, ch: {}, blocked: {}, seen: [], tok: {}, q: {}, quota: { day: '', used: 0 }, sound: false, seeds: [], cats: {},
+  likes: [], watched: [], stats: { day: '', count: 0, secs: 0, total: 0, totalSecs: 0 }, set: defaultSettings(),
+});
+
+/** The one state object. Never reassigned, so every module can import it directly. */
+export const S = defaults();
+export const hooks = { changed: null };   // set by sync.js
+
+function normalize() {
+  const d = defaults();
+  for (const k in d) if (S[k] == null) S[k] = d[k];
+  S.set = { ...defaultSettings(), ...S.set };
+  S.stats = { ...d.stats, ...S.stats };
+  Algo.init(S);
+  if (!S.v2) { for (const k in S.w) S.w[k] = Math.max(-6, Math.min(6, S.w[k] * 0.5)); S.v2 = 1; }
+  applyTuning();
+}
+try { Object.assign(S, JSON.parse(localStorage.getItem(SKEY) || '{}')); } catch (e) { /* start fresh */ }
+normalize();
+
+/** Swap in a whole state (restore from backup, reset, first sync). */
+export function replaceState(o) {
+  for (const k of Object.keys(S)) delete S[k];
+  Object.assign(S, defaults(), o);
+  normalize();
+}
+
+export function save(quiet) {
+  if (!quiet) { S.updated = Date.now(); hooks.changed && hooks.changed(); }
+  try { S.seen = S.seen.slice(-4000); localStorage.setItem(SKEY, JSON.stringify(S)); } catch (e) { /* storage full or blocked */ }
+}
+
+export const today = () => { const d = new Date(); return d.getFullYear() + '-' + (d.getMonth() + 1) + '-' + d.getDate(); };
+export function spend(n) { if (S.quota.day !== today()) S.quota = { day: today(), used: 0 }; S.quota.used += n; save(true); }
+export const quotaUsed = () => (S.quota.day === today() ? S.quota.used : 0);
+
+/** "Adventurousness" setting: 0 = stick to what you like, 1 = explore a lot. */
+export function applyTuning() {
+  const a = Math.max(0, Math.min(1, S.set.adv ?? 0.5));
+  Object.assign(Algo.P, { exP: 0.04 + 0.12 * a, beta: 0.2 + 0.4 * a, xFloor: 0.05 + 0.14 * a, exPB: 0.2 + 0.2 * a });
+}
+
+/* ----- library: likes and watch history ----- */
+const slim = v => ({ id: v.id, title: v.title, ch: v.ch, cid: v.cid, dur: v.dur || 0 });
+export const isLiked = id => S.likes.some(x => x.id === id);
+export function addLike(v) { if (!isLiked(v.id)) S.likes.unshift({ ...slim(v), at: Date.now() }); S.likes = S.likes.slice(0, 1000); save(); }
+export function removeLike(id) { S.likes = S.likes.filter(x => x.id !== id); save(); }
+export function addWatched(v, pct) {
+  S.watched = [{ ...slim(v), at: Date.now(), pct: Math.round(Math.min(1, pct) * 100) }, ...S.watched.filter(x => x.id !== v.id)].slice(0, 300);
+}
+export function addStats(secs) {
+  const st = S.stats;
+  if (st.day !== today()) { st.day = today(); st.count = 0; st.secs = 0; }
+  st.count++; st.total++; st.secs += secs; st.totalSecs += secs;
+}

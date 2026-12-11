@@ -1,0 +1,9 @@
+{
+  "name": "scroll-shorts",
+  "private": true,
+  "type": "module",
+  "description": "A Shorts feed with its own on-device recommender. Static site: no build step.",
+  "scripts": {
+    "simulate": "node tests/simulate.js"
+  }
+}

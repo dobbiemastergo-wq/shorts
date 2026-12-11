@@ -1,0 +1,137 @@
+// The feed: a pool of candidate Shorts, what you have seen this session, and the glue to the engine.
+import Algo from '../engine/algo.js';
+import { S, save, quotaUsed, CHIPS, addWatched, addStats } from './store.js';
+import { details, fetchPlan } from './youtube.js';
+import { toast } from '../ui/dom.js';
+
+export const pool = [];          // candidates, unranked
+export const hist = [];          // shown this session, in order
+export const sess = Algo.newSession();
+export const feed = { idx: -1, steer: null };
+let fetching = null, lastFetch = 0, reserved = null;
+
+const has = id => S.seen.includes(id) || pool.some(v => v.id === id) || hist.some(v => v.id === id) || (reserved && reserved.id === id);
+// refill when the queue runs low, or when it is mid-sized but all from one or two sources
+const needMore = () => pool.length < 25 || (pool.length < 60 && new Set(pool.map(v => v.srcKey)).size < 3);
+
+function errorToast(e) {
+  if (/quota/i.test(e.message)) toast('Daily API quota used up. It resets at midnight Pacific time');
+  else if (/key|API_KEY|forbidden/i.test(e.message)) toast('API key problem: ' + e.message);
+  else toast('Network hiccup, trying again soon');
+  console.warn(e);
+}
+
+async function fetchInto(p, front) {
+  const r = await fetchPlan(p);
+  const vs = await details(r.ids.filter(id => !has(id)).slice(0, 50), r.key);
+  for (const v of vs) if (!S.blocked[v.cid] && !has(v.id)) { v.srcType = p.type; v.srcKey = r.key; front ? pool.unshift(v) : pool.push(v); }
+  return vs.length;
+}
+
+/** Top up the pool. force = ignore the rate limit (used when the pool is empty or when steering). */
+export function refill(force) {
+  if (fetching) return fetching;
+  if (!force && (!needMore() || (pool.length >= 10 && Date.now() - lastFetch < 8000))) return Promise.resolve();
+  lastFetch = Date.now();
+  fetching = (async () => {
+    try {
+      for (let tries = 0, max = pool.length < 10 || force ? 3 : 1; tries < max && (needMore() || force); tries++) {
+        let p;
+        if (feed.steer && (tries === 0 || Math.random() < 0.7)) p = { type: 'q', q: feed.steer.q };
+        else p = Algo.plan(S, { quotaUsed: quotaUsed(), bored: Algo.bored(sess), blocked: S.blocked, chips: CHIPS });
+        await fetchInto(p);
+        force = false;
+      }
+      if (pool.length > 160) { pool.sort((a, b) => (b._s ?? 0) - (a._s ?? 0)); pool.length = 120; }
+      save(true);
+    } catch (e) { errorToast(e); }
+    finally { fetching = null; }
+  })();
+  return fetching;
+}
+
+/** Pick the next Short (or the one already picked ahead for preloading). */
+export function take() {
+  if (reserved) { const v = reserved; reserved = null; return v; }
+  return pick();
+}
+const steered = v => sess.boost && v.t.some(t => sess.boost.has(t));
+function pick() {
+  // while steering, most picks come from Shorts that match the topic (still ranked by your taste)
+  if (feed.steer && Math.random() < 0.8) {
+    const m = pool.filter(steered);
+    if (m.length) { const i = Algo.rank(S, m, sess); if (i >= 0) return pool.splice(pool.indexOf(m[i]), 1)[0]; }
+  }
+  const i = Algo.rank(S, pool, sess);
+  return i < 0 ? null : pool.splice(i, 1)[0];
+}
+/** Pick the next Short early so the player can load it in the background. */
+export function peek() {
+  if (!reserved && pool.length) reserved = pick();
+  return reserved;
+}
+export function dropReserved() { if (reserved) { pool.push(reserved); reserved = null; } }
+
+/** Get the Short at position i of the session, picking new ones as needed. */
+export async function at(i) {
+  while (i >= hist.length) {
+    refill();
+    let v = take();
+    if (!v) { await refill(true); v = take(); if (!v) return null; }
+    hist.push(v); S.seen.push(v.id); Algo.note(sess, v);
+  }
+  return hist[i];
+}
+
+/** Learn from one finished view. Returns the engine's labels. */
+export function learn(v, o) {
+  const L = Algo.update(S, v, o, sess);
+  if (!o.repeat) { addWatched(v, o.played / Math.max(1, o.dur)); addStats(o.played); }
+  v.rated = true;
+  save();
+  if (L.skip && !(feed.steer && steered(v))) {
+    // thin out the queue from the source that just missed, and re-pick the preloaded one if it is similar
+    if (v.srcKey) for (let i = pool.length - 1; i >= 0; i--) if (pool[i].srcKey === v.srcKey && Math.random() < 0.4) pool.splice(i, 1);
+    if (reserved && (reserved.cid === v.cid || reserved.srcKey === v.srcKey || reserved.t.some(t => v.t.includes(t)))) dropReserved();
+  }
+  return L;
+}
+
+/** Steer the feed toward a topic for this session. */
+export async function setSteer(q) {
+  q = q.trim().toLowerCase(); if (!q) return clearSteer();
+  feed.steer = { q };
+  sess.boost = new Set([q, ...Algo.terms({ title: q, tags: [] })]);
+  dropReserved(); hist.length = feed.idx + 1;
+  if (fetching) await fetching;          // let a fetch already underway finish, then fetch the topic
+  return refill(true);
+}
+export function clearSteer() { feed.steer = null; sess.boost = null; dropReserved(); hist.length = feed.idx + 1; }
+
+/** More Shorts from one channel, coming up next. */
+export async function moreFrom(v) {
+  sess.c[v.cid] = (sess.c[v.cid] || 0) + 3;
+  S.chf[v.cid] = 0; delete S.noSH[v.cid];
+  try { const n = await fetchInto({ type: 'ch', cid: v.cid }, true); dropReserved(); hist.length = feed.idx + 1; return n; }
+  catch (e) { errorToast(e); return 0; }
+}
+
+/** Play something from your library next. */
+export function queueNext(item) {
+  const v = { ...item, tags: [], src: 'library', rated: true, srcType: 'library', srcKey: 'library' };
+  v.t = Algo.terms(v);
+  hist.splice(feed.idx + 1, 0, v);
+  return feed.idx + 1;
+}
+
+/** After a reset, restore or sync: forget everything queued. */
+export function resetQueue() { pool.length = 0; reserved = null; hist.length = Math.max(0, feed.idx + 1); }
+
+export function whyText(v) {
+  if (v.src === 'library') return 'From your library';
+  if (feed.steer && steered(v)) return 'Steering: ' + feed.steer.q;
+  if (v.explore) return 'Trying something new for you';
+  if (v.why && v.why.length) return 'Because you like ' + v.why.join(', ');
+  if ((S.ch[v.cid] || 0) > 1) return 'You watch ' + v.ch + ' a lot';
+  return v.srcType === 'tr' ? 'Trending near you' : 'Exploring something new';
+}

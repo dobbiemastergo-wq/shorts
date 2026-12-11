@@ -1,0 +1,219 @@
+// The Shorts viewer: showing a Short, learning when you leave it, gestures, keyboard and actions.
+import { S, save, isLiked, addLike, removeLike } from '../core/store.js';
+import Algo from '../engine/algo.js';
+import { feed, at, learn, peek, hist, whyText, moreFrom, queueNext, refill } from '../core/feed.js';
+import * as player from './player.js';
+import { $, ICON, toast, thumb, ytUrl, compact } from './dom.js';
+import { app } from './app.js';
+
+let cur = null, shownAt = 0, fails = 0, busy = false, progT = 0;
+const card = $('card'), stage = $('stage');
+
+const panelOpen = () => !$('drawer').hidden || !$('steerModal').hidden || !$('keysModal').hidden || !$('onb').hidden;
+
+function status(t) { const el = $('status'); el.textContent = t || ''; el.hidden = !t; }
+function setPaused(p) { app.paused = p; $('paused').hidden = !p; p ? player.pause() : player.resume(); }
+
+function leave() {
+  if (!cur) return;
+  player.stopTracking();
+  const { played, loops } = player.watched();
+  const d = player.duration() || cur.dur || 30;
+  learn(cur, { played, dur: d, loops, liked: !!cur.liked, nope: !!cur.nope, dwell: (Date.now() - shownAt) / 1000, repeat: !!cur.rated });
+}
+
+/** Show the Short at position i of this session. */
+export async function show(i) {
+  if (i < 0 || busy) return;
+  busy = true;
+  try {
+    leave();
+    const dir = i > feed.idx ? 1 : -1;
+    let v = hist[i];
+    if (!v) { status('Finding Shorts for you…'); v = await at(i); }
+    if (!v) { status(S.key ? 'Nothing came back. Check your connection or API key, then swipe to try again.' : 'Add your API key in Settings to start.'); return; }
+    status('');
+    feed.idx = i; cur = v; shownAt = Date.now();
+    setPaused(false);
+    // slide in
+    stage.style.transition = 'none'; stage.style.transform = `translateY(${dir * 24}%)`; stage.offsetHeight;
+    stage.style.transition = ''; stage.style.transform = '';
+    // cover with the thumbnail until the video actually moves
+    const cover = $('cover'); cover.style.backgroundImage = `url("${thumb(v.id)}")`;
+    if (player.cued() !== v.id) cover.classList.remove('off');
+    render();
+    player.play(v.id);
+    const myId = v.id, t0 = Date.now();
+    clearInterval(progT);
+    progT = setInterval(() => {
+      const t = player.time(), d = player.duration();
+      if (cur && cur.id === myId && (t > 0.15 || Date.now() - t0 > 3000)) cover.classList.add('off');
+      if (d > 0) $('pfill').style.transform = `scaleX(${Math.min(1, t / d)})`;
+    }, 120);
+    // preload the next one
+    setTimeout(() => {
+      if (cur !== v) return;
+      const n = hist[i + 1] || peek();
+      if (n) { player.cue(n.id); new Image().src = thumb(n.id); }
+    }, 600);
+    refill();
+  } finally { busy = false; }
+}
+
+function render() {
+  const v = cur;
+  $('chan').textContent = v.ch ? '@' + v.ch.replace(/^@/, '') : '';
+  $('title').textContent = v.title || '';
+  $('title').classList.remove('open');
+  $('why').textContent = S.set.why ? whyText(v) : '';
+  $('why').hidden = !S.set.why;
+  v.liked = v.liked || isLiked(v.id);
+  $('bLike').classList.toggle('on', !!v.liked); $('bLike').setAttribute('aria-pressed', !!v.liked);
+  $('likeN').textContent = v.likes != null ? compact(v.likes + (v.liked ? 1 : 0)) : 'Like';
+  $('bYT').href = ytUrl(v.id);
+  $('pfill').style.transform = 'scaleX(0)';
+  renderSound();
+}
+function renderSound() {
+  $('bSound').querySelector('span').innerHTML = S.sound ? ICON.soundOn : ICON.soundOff;
+  $('soundTxt').textContent = S.sound ? 'Sound on' : 'Muted';
+}
+
+export const next = () => show(feed.idx + 1);
+export const prev = () => show(feed.idx - 1);
+
+/* ----- actions ----- */
+function popHeart() { const h = $('heart'); h.classList.remove('pop'); h.offsetWidth; h.classList.add('pop'); }
+export function like(force) {
+  if (!cur) return;
+  const on = force ?? !cur.liked;
+  cur.liked = on;
+  on ? addLike(cur) : removeLike(cur.id);
+  if (on) popHeart();
+  render();
+}
+export function nope() {
+  if (!cur) return;
+  const v = cur, cid = v.cid;
+  const snap = { e: S.m.e['c:' + cid], s: S.m.s['c:' + cid], ch: S.ch[cid] };
+  v.nope = true; S.blocked[cid] = 1; Algo.block(S, cid); save();
+  toast('Got it. No more from ' + (v.ch || 'this channel'), { label: 'Undo', run: () => {
+    delete S.blocked[cid]; S.m.e['c:' + cid] = snap.e ?? 0; S.m.s['c:' + cid] = snap.s ?? 0; S.ch[cid] = snap.ch ?? 0; save();
+    toast('Undone');
+  } });
+  next();
+}
+export async function share() {
+  if (!cur) return;
+  const url = ytUrl(cur.id);
+  try {
+    if (navigator.share && matchMedia('(pointer: coarse)').matches) { await navigator.share({ title: cur.title, url }); return; }
+    await navigator.clipboard.writeText(url); toast('Link copied');
+  } catch (e) { if (e && e.name !== 'AbortError') toast(url); }
+}
+export function toggleSound() { S.sound = !S.sound; save(); player.sound(); renderSound(); }
+export function playItem(item) { const i = queueNext(item); show(i); }
+app.playItem = playItem;
+export function togglePause() { if (cur) setPaused(!app.paused); }
+export function pauseForPanel(p) { if (!cur) return; if (p) { if (!app.paused) { setPaused(true); $('paused').hidden = true; app.pausedByPanel = true; } } else if (app.pausedByPanel) { app.pausedByPanel = false; setPaused(false); } }
+
+/* ----- player events ----- */
+export function onPlaying() { fails = 0; $('cover').classList.add('off'); }
+export function onEnded() { next(); }
+export function onError(code) {
+  fails++;
+  if (cur) cur.rated = true;
+  if (fails >= 4) {
+    status(location.protocol === 'file:'
+      ? 'YouTube blocks videos in a page opened as a file. Open the hosted site instead.'
+      : `YouTube refused ${fails} Shorts in a row (error ${code}). Embeds may be blocked on this network. Swipe to try again.`);
+    fails = 0; return;
+  }
+  toast('That one can’t play here, skipping');
+  setTimeout(next, 300);
+}
+
+/* ----- gestures: swipe, tap, double tap, hold for 2x ----- */
+const touch = $('touch');
+let g = null, lastTap = 0, tapT = 0;
+touch.addEventListener('pointerdown', e => {
+  if (e.button > 0) return;
+  touch.setPointerCapture(e.pointerId);
+  g = { x: e.clientX, y: e.clientY, t: Date.now(), moved: false, hold: false };
+  g.timer = setTimeout(() => { if (g && !g.moved) { g.hold = true; player.setRate(2); $('speed').hidden = false; } }, 420);
+});
+touch.addEventListener('pointermove', e => {
+  if (!g) return;
+  const dy = e.clientY - g.y;
+  if (Math.abs(dy) > 10 || Math.abs(e.clientX - g.x) > 10) { g.moved = true; clearTimeout(g.timer); }
+  if (g.moved && !g.hold) { stage.style.transition = 'none'; stage.style.transform = `translateY(${dy * 0.35}px)`; }
+});
+const endGesture = e => {
+  if (!g) return;
+  clearTimeout(g.timer);
+  stage.style.transition = ''; stage.style.transform = '';
+  const dy = e.clientY - g.y, quick = Date.now() - g.t < 600, held = g.hold;
+  g = null;
+  player.sound();                                   // unlock sound inside a user gesture
+  if (held) { player.setRate(1); $('speed').hidden = true; return; }
+  if (Math.abs(dy) > 60 || (quick && Math.abs(dy) > 30)) { dy < 0 ? next() : prev(); return; }
+  if (e.type === 'pointercancel') return;
+  const now = Date.now();
+  if (now - lastTap < 300) { clearTimeout(tapT); lastTap = 0; if (cur && !cur.liked) like(true); else popHeart(); return; }
+  lastTap = now; tapT = setTimeout(togglePause, 260);
+};
+touch.addEventListener('pointerup', endGesture);
+touch.addEventListener('pointercancel', endGesture);
+touch.addEventListener('contextmenu', e => e.preventDefault());
+
+let wheelLock = 0;
+$('card').parentElement.addEventListener('wheel', e => {
+  if (panelOpen() || Date.now() < wheelLock || Math.abs(e.deltaY) < 25) return;
+  wheelLock = Date.now() + 650; e.deltaY > 0 ? next() : prev();
+}, { passive: true });
+
+/* ----- progress bar: tap or drag to seek ----- */
+const prog = $('progress');
+let seeking = false;
+const seekTo = e => { const r = prog.getBoundingClientRect(), d = player.duration(); if (d) player.seek(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * d); };
+prog.addEventListener('pointerdown', e => { e.stopPropagation(); seeking = true; prog.setPointerCapture(e.pointerId); prog.classList.add('drag'); seekTo(e); });
+prog.addEventListener('pointermove', e => { if (seeking) seekTo(e); });
+prog.addEventListener('pointerup', () => { seeking = false; prog.classList.remove('drag'); });
+
+/* ----- buttons ----- */
+$('bLike').onclick = () => like();
+$('bNope').onclick = nope;
+$('bShare').onclick = share;
+$('bSound').onclick = toggleSound;
+$('bPrev').onclick = prev;
+$('bNext').onclick = next;
+$('title').onclick = () => $('title').classList.toggle('open');
+$('chan').onclick = async () => {
+  if (!cur) return;
+  toast('Finding more from ' + cur.ch + '…');
+  const n = await moreFrom(cur);
+  toast(n ? `${n} more from ${cur.ch} coming up` : 'No other Shorts from ' + cur.ch);
+  if (n && hist[feed.idx + 1] == null) { const p = peek(); if (p) player.cue(p.id); }
+};
+
+/* ----- keyboard ----- */
+let shiftHeld = false;
+window.addEventListener('keydown', e => {
+  if (e.target.closest('input,textarea,select') || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'Escape') { app.close(); return; }
+  if (panelOpen() || !cur) return;
+  const k = e.key.toLowerCase();
+  if (k === 'arrowdown' || k === 'j') { e.preventDefault(); next(); }
+  else if (k === 'arrowup' || k === 'k') { e.preventDefault(); prev(); }
+  else if (k === ' ') { e.preventDefault(); togglePause(); }
+  else if (k === 'arrowleft') player.seek(Math.max(0, player.time() - 5));
+  else if (k === 'arrowright') player.seek(player.time() + 5);
+  else if (k === 'l') like();
+  else if (k === 'n') nope();
+  else if (k === 'm') toggleSound();
+  else if (k === 's') share();
+  else if (k === '/') { e.preventDefault(); app.steer(); }
+  else if (k === '?') $('keysModal').hidden = false;
+  else if (k === 'shift' && !shiftHeld) { shiftHeld = true; player.setRate(2); $('speed').hidden = false; }
+});
+window.addEventListener('keyup', e => { if (e.key === 'Shift' && shiftHeld) { shiftHeld = false; player.setRate(1); $('speed').hidden = true; } });
