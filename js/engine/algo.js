@@ -295,8 +295,8 @@ const COST = { q: 101, fresh: 101, x: 101, ch: 2, tr: 2, rc: 3 };
 function plan(S, ctx, rnd = Math.random) {
   const quotaFrac = clamp((ctx.quotaUsed || 0) / 10000, 0, 1);
   const chans = Object.entries(S.ch).filter(([c, v]) => v > 0.4 && !(ctx.blocked || {})[c] && !(S.chf[c] > Date.now() - 4 * 36e5)).sort((a, b) => b[1] - a[1]);
-  const opts = ['q', 'fresh', 'x', 'tr']; if (chans.length) opts.push('ch'); if (chans.length && ctx.rc) opts.push('rc');
-  let best = 'q', bs = -1;
+  const opts = ctx.noSearch ? ['tr'] : ['q', 'fresh', 'x', 'tr']; if (chans.length) opts.push('ch'); if (chans.length && ctx.rc) opts.push('rc');
+  let best = opts[0], bs = -1;
   for (const o of opts) {
     const sb = S.sb[o] || { a: 1, b: 1 };
     let s = betaS(sb.a + 1, sb.b + 1, rnd);

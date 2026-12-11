@@ -3,7 +3,16 @@ import Algo from '../engine/algo.js';
 import { S, spend, quotaOut, quotaDay, save } from './store.js';
 
 const API = 'https://www.googleapis.com/youtube/v3/';
-export const region = ((navigator.language || 'en-US').split('-')[1] || 'US').toUpperCase();
+const navRegion = ((navigator.language || 'en-US').split('-')[1] || 'US').toUpperCase();
+const LANG_REGION = { en: 'US', nl: 'NL', de: 'DE', fr: 'FR', es: 'ES', it: 'IT', pt: 'BR', ja: 'JP', ko: 'KR' };
+/** Country for trending: follows the chosen result language (English -> US), not where the browser is. */
+export const region = () => LANG_REGION[S.set.lang] || navRegion;
+
+/* YouTube sometimes limits how fast one key may search (HTTP 429 / rateLimitExceeded). Back off searches only;
+   other sources (channels, trending) keep working meanwhile. */
+let searchUntil = 0, searchBackoff = 0, lastSearch = 0;
+export const searchCooling = () => Math.max(0, Math.ceil((searchUntil - Date.now()) / 1000));
+const RATE = /rateLimitExceeded|userRateLimitExceeded|RESOURCE_EXHAUSTED|429/i;
 
 export async function api(path, params, cost) {
   const u = new URL(API + path);
@@ -13,14 +22,21 @@ export async function api(path, params, cost) {
   if (!navigator.onLine) throw new Error('offline');
   spend(cost);
   let j;
-  try { j = await (await fetch(u)).json(); } catch (e) { throw new Error(navigator.onLine ? 'network' : 'offline'); }
+  let status = 0;
+  try { const res = await fetch(u); status = res.status; j = await res.json(); } catch (e) { throw new Error(status === 429 ? 'rateLimitExceeded' : navigator.onLine ? 'network' : 'offline'); }
   if (j.error) {
-    const reason = (j.error.errors && j.error.errors[0] && j.error.errors[0].reason) || j.error.message;
+    const reason = (j.error.errors && j.error.errors[0] && j.error.errors[0].reason) || j.error.message || (status === 429 ? 'rateLimitExceeded' : 'error ' + status);
+    if (path === 'search' && (status === 429 || RATE.test(reason))) {
+      searchBackoff = Math.min(15 * 60e3, searchBackoff ? searchBackoff * 2 : 60e3);
+      searchUntil = Date.now() + searchBackoff;
+      const err = new Error('searchCooling'); err.detail = reason; throw err;   // not a key problem: don't show it as one
+    }
     if (/quotaExceeded|dailyLimitExceeded/i.test(reason)) { S.quota.out = quotaDay(); save(true); }
     const err = new Error(reason); err.detail = j.error.message || ''; lastApiError = err;
     throw err;
   }
   lastApiError = null;
+  if (path === 'search') searchBackoff = 0;
   return j;
 }
 /** The last error YouTube sent back (null after a request that worked). */
@@ -33,6 +49,8 @@ export function explainError(e) {
   if (/keyInvalid|API_KEY_INVALID|API key not valid|keyExpired/i.test(r)) return 'YouTube says this API key isn’t valid (was it regenerated or deleted?). Open Settings → Change API key and paste the current one.';
   if (/accessNotConfigured|SERVICE_DISABLED|has not been used|is disabled/i.test(r)) return 'The YouTube Data API v3 isn’t turned on for this key’s project. In Google Cloud Console → APIs & Services → Library, enable “YouTube Data API v3”, then swipe again.';
   if (/API_KEY_SERVICE_BLOCKED|blocked/i.test(r)) return 'This API key is restricted to other APIs. In Google Cloud Console → Credentials → your key → API restrictions, allow “YouTube Data API v3”.';
+  if (/searchCooling/.test(r)) return '';
+  if (RATE.test(r)) return 'YouTube is limiting how fast this API key can make requests. Wait a minute, then swipe again.';
   if (/forbidden/i.test(r)) return 'YouTube refused the request (forbidden): ' + (e.detail || 'check your API key’s restrictions in Google Cloud Console') + '.';
   return '';
 }
@@ -107,7 +125,7 @@ export async function searchShorts(q, pageToken = '') {
 
 export async function checkKey(key) {
   const old = S.key; S.key = key;
-  try { await api('videos', { part: 'id', chart: 'mostPopular', maxResults: 1, regionCode: region }, 1); }
+  try { await api('videos', { part: 'id', chart: 'mostPopular', maxResults: 1, regionCode: region() }, 1); }
   catch (e) { S.key = old; throw e; }
 }
 
@@ -168,7 +186,7 @@ export async function fetchPlan(p) {
     return { ids, key: 'ch:' + p.cid };
   }
   if (p.type === 'tr') {
-    const q = { part: 'id', chart: 'mostPopular', regionCode: region, maxResults: 50 };
+    const q = { part: 'id', chart: 'mostPopular', regionCode: region(), maxResults: 50 };
     if (p.cat) q.videoCategoryId = p.cat;
     let j;
     try { j = await api('videos', q, 1); }
@@ -182,6 +200,10 @@ export async function fetchPlan(p) {
   // sometimes: the most-watched Shorts of the past year on this topic, i.e. what the crowd that likes it watched most
   else if (p.type === 'q' && Math.random() < 0.25) { q.order = 'viewCount'; q.publishedAfter = new Date(Date.now() - 365 * 864e5).toISOString(); tk = 'pop:' + p.q; }
   if (S.tok[tk]) q.pageToken = S.tok[tk];
+  if (searchCooling()) { const err = new Error('searchCooling'); throw err; }
+  // space searches out a little so a burst of swipes doesn't trip YouTube's rate limit
+  const gap = lastSearch + 1500 - Date.now(); if (gap > 0) await new Promise(r => setTimeout(r, gap));
+  lastSearch = Date.now();
   const j = await api('search', q, 100);
   S.tok[tk] = j.nextPageToken || '';
   return { ids: j.items.map(x => x.id.videoId).filter(Boolean), key: tk };

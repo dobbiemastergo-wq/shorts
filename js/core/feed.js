@@ -1,7 +1,7 @@
 // The feed: a pool of candidate Shorts, what you have seen this session, and the glue to the engine.
 import Algo from '../engine/algo.js';
 import { S, save, quotaUsed, quotaOut, hoursToReset, CHIPS, addWatched, addStats } from './store.js';
-import { details, fetchPlan, explainError, lastApiError, lastFilter } from './youtube.js';
+import { details, fetchPlan, explainError, lastApiError, lastFilter, searchCooling } from './youtube.js';
 import { toast } from '../ui/dom.js';
 import * as subs from './subs.js';
 
@@ -17,6 +17,7 @@ const needMore = () => pool.length < 25 || (pool.length < 60 && new Set(pool.map
 
 let lastErr = 0;
 function errorToast(e) {
+  if (e && e.message === 'searchCooling') return;
   console.warn(e);
   if (Date.now() - lastErr < 60000) return;          // one message a minute is plenty
   lastErr = Date.now();
@@ -32,12 +33,15 @@ export function stuckReason() {
   if (quotaOut()) return `Today’s YouTube quota is used up. It resets in about ${hoursToReset()} hours. Meanwhile you can rewatch your Liked Shorts or your Subscriptions.`;
   if (!navigator.onLine) return 'You’re offline. Connect to the internet and swipe again.';
   const why = explainError(lastApiError); if (why) return why;
+  const cool = searchCooling();
+  if (cool && !pool.length) return `YouTube is slowing down searches for your API key right now (too many in a short time; your daily quota is fine). Searching again in about ${cool} seconds. Swipe then, or follow a few channels so Drift has other places to get Shorts from.`;
   if (lastCrash) return `Something went wrong in the app: “${lastCrash.message}”. Please send a screenshot of this to Claude. Swipe to try again.`;
   if (tried.length) {
     const lines = tried.slice(-4).map(d => {
       const parts = [];
       if (d.seen) parts.push(`${d.seen} already seen`);
       if (d.f) for (const [k, label] of [['lang', 'other language'], ['wide', 'not vertical'], ['long', 'too long'], ['embed', 'not embeddable']]) if (d.f[k]) parts.push(`${d.f[k]} ${label}`);
+      if (d.err) return `“${d.q}”: ${d.err === 'searchCooling' ? 'search paused by YouTube' : 'failed (' + d.err + ')'}`;
       return `“${d.q}”: ${d.found} found${parts.length ? ' (' + parts.join(', ') + ')' : ''}`;
     });
     const uniq = [...new Set(lines)];
@@ -49,7 +53,14 @@ export function stuckReason() {
 const SRC_NAME = { tr: 'trending', ch: 'a channel', rc: 'similar channels' };
 let tried = [], lastCrash = null;
 async function fetchInto(p, front) {
-  const r = await fetchPlan(p);
+  let r;
+  try { r = await fetchPlan(p); }
+  catch (e) {
+    // a key / quota problem stops everything; any other failure only skips this source
+    if (e instanceof TypeError || e instanceof ReferenceError || /quota|offline/i.test(e.message) || explainError(e)) throw e;
+    tried.push({ q: p.q || SRC_NAME[p.type] || p.type, err: e.message }); if (tried.length > 6) tried.shift();
+    return 0;
+  }
   const fresh = r.ids.filter(id => !has(id));
   const d = { q: p.q || SRC_NAME[p.type] || p.type, found: r.ids.length, seen: r.ids.length - fresh.length, f: null };
   const vs = await details(fresh.slice(0, 50), r.key);
@@ -78,12 +89,17 @@ export function refill(force) {
       for (let tries = 0, max = pool.length < 10 || force ? 3 : 1; tries < max && (needMore() || force); tries++) {
         let p;
         if (feed.steer && (tries === 0 || Math.random() < 0.7)) p = { type: 'q', q: feed.steer.q };
-        else p = Algo.plan(S, { quotaUsed: quotaUsed(), bored: Algo.bored(sess), blocked: S.blocked, chips: CHIPS, rc: true });
+        else p = Algo.plan(S, { quotaUsed: quotaUsed(), bored: Algo.bored(sess), blocked: S.blocked, chips: CHIPS, rc: true, noSearch: searchCooling() > 0 });
+        if (feed.steer && p.type === 'q' && searchCooling()) break;
         await fetchInto(p);
         force = false;
       }
       // still nothing to show: fall back to a plain search for your strongest interest
-      if (!pool.length) {
+      if (!pool.length && searchCooling()) {
+        // searches are paused: try a few channels you like (cheap, and not rate-limited the same way)
+        const chans = Object.entries(S.ch).filter(([c, v]) => v > 0 && !S.blocked[c]).sort((a, b) => b[1] - a[1]).slice(0, 12).map(x => x[0]);
+        for (let k = 0; k < 3 && !pool.length && chans.length; k++) await fetchInto({ type: 'ch', cid: chans.splice(Math.floor(Math.random() * chans.length), 1)[0] });
+      } else if (!pool.length) {
         const top = Object.entries(S.w).filter(([, v]) => v > 0).sort((a, b) => b[1] - a[1]).slice(0, 5).map(x => x[0]);
         const q = top[Math.floor(Math.random() * top.length)] || S.seeds[0] || CHIPS[Math.floor(Math.random() * CHIPS.length)];
         await fetchInto({ type: 'q', q });

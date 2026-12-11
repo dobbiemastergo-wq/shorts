@@ -5,6 +5,8 @@ import { feed, at, learn, peek, hist, whyText, queueNext, refill, stuckReason, d
 import * as player from './player.js';
 import { $, ICON, toast, thumb, ytUrl, compact, ago, esc } from './dom.js';
 import * as subs from '../core/subs.js';
+import { searchCooling } from '../core/youtube.js';
+let retryT = 0;
 import { details } from '../core/youtube.js';
 import { app } from './app.js';
 
@@ -62,7 +64,13 @@ export async function show(i, slid) {
     leave();
     let v = hist[i];
     if (!v) { status('Finding Shorts for you…'); v = await at(i); }
-    if (!v) { setDy(0, 220); status(stuckReason()); return; }
+    if (!v) {
+      setDy(0, 220); status(stuckReason());
+      // when YouTube paused searches, try again by itself once the pause is over
+      const cool = searchCooling();
+      clearTimeout(retryT); if (cool) retryT = setTimeout(() => { if (!hist[i]) show(i); }, (cool + 1) * 1000);
+      return;
+    }
     status('');
     feed.idx = i; cur = v; shownAt = Date.now();
     setPaused(false);
